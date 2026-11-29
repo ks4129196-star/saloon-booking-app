@@ -1,0 +1,1712 @@
+diff --git a/README.md b/README.md
+index b1bdbfd..00c64a5 100644
+--- a/README.md
++++ b/README.md
+@@ -43,9 +43,12 @@ Run the app's tests with `flutter test`, and the server's with `npm test` in
+   code is entered. **Log in** with an emailed code (default) or a password.
+   The app stays signed in between launches (the refresh token is kept in the
+   device's secure storage).
+-- **Roles:** every account starts as a customer. Owners create and manage
+-  their own salons (details, services, live queue, bookings). Admins manage
+-  everything and assign roles under **Users & roles**.
++- **Roles:** on sign-up, people choose **Customer** or **Shopkeeper**.
++  Shopkeepers (the `owner` role in the API) add and run their own salons
++  (details, services, chairs, live queue, bookings). **Admins** have full
++  access: the Admin dashboard (stats), every salon and booking, and
++  **Users & roles** (change roles, delete accounts). Nobody can sign up as an
++  admin; make the first one with `npm run make-admin -- you@example.com`.
+ - **Booking:** the server works out the price, checks opening hours and
+   makes sure a slot is booked only once.
+ - **Paying online** (Android and iOS): the slot is held for 15 minutes while
+diff --git a/backend/README.md b/backend/README.md
+index 8f0c136..6248fe2 100644
+--- a/backend/README.md
++++ b/backend/README.md
+@@ -124,7 +124,7 @@ All routes except `/auth/*`, `/health` and the Razorpay webhook need
+ 
+ | Method & path | Who | What |
+ | --- | --- | --- |
+-| `POST /auth/register` | anyone | Create account, email a sign-up code |
++| `POST /auth/register` | anyone | Create account (`role`: `customer` default, or `shopkeeper`; never admin), email a sign-up code |
+ | `POST /auth/register/resend` | anyone | New sign-up code (60 s cooldown) |
+ | `POST /auth/register/verify` | anyone | Check sign-up code, sign in |
+ | `POST /auth/login` | anyone | Sign in with password |
+@@ -151,7 +151,9 @@ All routes except `/auth/*`, `/health` and the Razorpay webhook need
+ | `GET /salons/:id/bookings` | owner (own), admin | A salon's bookings |
+ | `POST /payments/verify` | signed in | Confirm a Razorpay Checkout payment |
+ | `POST /payments/webhook` | Razorpay | Payment captured |
+-| `GET /admin/users` · `PATCH /admin/users/:id/role` | admin | Users and roles |
++| `GET /admin/users?role=&q=` · `PATCH /admin/users/:id/role` · `DELETE /admin/users/:id` | admin | Users and roles (not your own) |
++| `GET /admin/stats` | admin | Dashboard numbers: users per role, salons, bookings, online revenue |
++| `GET /admin/bookings?status=&salon_id=` | admin | Bookings across every salon |
+ | `POST /assistant/chat` | signed in | Ask Claude |
+ 
+ **Socket.IO events** (connect with `auth: { token: <access token> }`):
+diff --git a/backend/src/admin/routes.ts b/backend/src/admin/routes.ts
+index b4b9ec0..09c7d7a 100644
+--- a/backend/src/admin/routes.ts
++++ b/backend/src/admin/routes.ts
+@@ -2,30 +2,132 @@ import { Router } from 'express';
+ import { z } from 'zod';
+ 
+ import { currentUser, requireAuth, requireRole } from '../auth/rbac.js';
++import { bookingInclude } from '../bookings/service.js';
+ import { prisma } from '../db.js';
+-import { Role } from '../generated/prisma/enums.js';
++import { BookingStatus, PaymentStatus, Role } from '../generated/prisma/enums.js';
+ import { forbidden, notFound } from '../lib/errors.js';
+-import { profileJson } from '../lib/serialize.js';
++import { localDate, zonedInstant } from '../lib/time.js';
++import { bookingJson, profileJson } from '../lib/serialize.js';
++
++const STATS_TIME_ZONE = 'Asia/Kolkata';
+ 
+ const roleBody = z.object({ role: z.enum(Role) });
+ 
++const userFilter = z.object({
++  role: z.enum(Role).optional(),
++  q: z.string().trim().max(100).optional(),
++});
++
++const bookingFilter = z.object({
++  status: z.enum(BookingStatus).optional(),
++  salon_id: z.coerce.number().int().positive().optional(),
++  limit: z.coerce.number().int().min(1).max(500).default(200),
++});
++
++/** Admin-only: everything here needs the admin role. */
+ export const adminRouter = Router();
+ adminRouter.use(requireAuth, requireRole(Role.admin));
+ 
+-adminRouter.get('/users', async (_req, res) => {
+-  const users = await prisma.user.findMany({ orderBy: { email: 'asc' } });
++function userId(raw: unknown): string {
++  const id = z.uuid().safeParse(raw);
++  if (!id.success) throw notFound('User not found.');
++  return id.data;
++}
++
++/** Headline numbers for the admin dashboard. */
++adminRouter.get('/stats', async (_req, res) => {
++  // "Today" is the day in India, where the salons are (their default zone).
++  const dayStart = zonedInstant(localDate(new Date(), STATS_TIME_ZONE), 0, STATS_TIME_ZONE);
++  const dayEnd = new Date(dayStart.getTime() + 86_400_000);
++
++  const [roles, salons, salonsWithoutOwner, statuses, today, paid, refundsDue] = await Promise.all([
++    prisma.user.groupBy({ by: ['role'], _count: { _all: true } }),
++    prisma.salon.count(),
++    prisma.salon.count({ where: { ownerId: null } }),
++    prisma.booking.groupBy({ by: ['status'], _count: { _all: true } }),
++    prisma.booking.count({
++      where: { slotStart: { gte: dayStart, lt: dayEnd }, status: BookingStatus.confirmed },
++    }),
++    prisma.booking.aggregate({ where: { paymentStatus: PaymentStatus.paid }, _sum: { total: true } }),
++    prisma.booking.count({ where: { paymentStatus: PaymentStatus.refund_due } }),
++  ]);
++
++  const users = { customer: 0, owner: 0, admin: 0 } as Record<Role, number>;
++  for (const row of roles) users[row.role] = row._count._all;
++  const bookings = { confirmed: 0, pending_payment: 0, cancelled: 0, expired: 0 } as Record<BookingStatus, number>;
++  for (const row of statuses) bookings[row.status] = row._count._all;
++
++  res.json({
++    users: { ...users, total: users.customer + users.owner + users.admin },
++    salons: { total: salons, without_owner: salonsWithoutOwner },
++    bookings: {
++      ...bookings,
++      total: Object.values(bookings).reduce((a, b) => a + b, 0),
++      today,
++    },
++    revenue_paid_online: paid._sum.total ?? 0,
++    refunds_due: refundsDue,
++  });
++});
++
++/** Every user; optionally only one role, or matching a search. */
++adminRouter.get('/users', async (req, res) => {
++  const filter = userFilter.parse(req.query);
++  const users = await prisma.user.findMany({
++    where: {
++      ...(filter.role ? { role: filter.role } : {}),
++      ...(filter.q
++        ? {
++            OR: [
++              { email: { contains: filter.q, mode: 'insensitive' as const } },
++              { fullName: { contains: filter.q, mode: 'insensitive' as const } },
++            ],
++          }
++        : {}),
++    },
++    orderBy: { email: 'asc' },
++  });
+   res.json(users.map(profileJson));
+ });
+ 
+ /** Admins cannot change their own role, so the app never loses its last admin by accident. */
+ adminRouter.patch('/users/:id/role', async (req, res) => {
+   const body = roleBody.parse(req.body);
+-  const id = z.uuid().safeParse(req.params.id);
+-  if (!id.success) throw notFound('User not found.');
+-  if (id.data === currentUser(req).id) throw forbidden('You cannot change your own role.');
++  const id = userId(req.params.id);
++  if (id === currentUser(req).id) throw forbidden('You cannot change your own role.');
+ 
+-  const user = await prisma.user.findUnique({ where: { id: id.data } });
++  const user = await prisma.user.findUnique({ where: { id } });
+   if (!user) throw notFound('User not found.');
+   const updated = await prisma.user.update({ where: { id: user.id }, data: { role: body.role } });
+   res.json(profileJson(updated));
+ });
++
++/**
++ * Deletes an account. Their bookings and sign-in sessions go with it; salons
++ * they owned stay, without an owner, for an admin to reassign. Admins cannot
++ * delete themselves.
++ */
++adminRouter.delete('/users/:id', async (req, res) => {
++  const id = userId(req.params.id);
++  if (id === currentUser(req).id) throw forbidden('You cannot delete your own account.');
++
++  const user = await prisma.user.findUnique({ where: { id } });
++  if (!user) throw notFound('User not found.');
++  await prisma.user.delete({ where: { id } });
++  res.status(204).end();
++});
++
++/** Bookings across every salon, newest appointment first. */
++adminRouter.get('/bookings', async (req, res) => {
++  const filter = bookingFilter.parse(req.query);
++  const bookings = await prisma.booking.findMany({
++    where: {
++      ...(filter.status ? { status: filter.status } : {}),
++      ...(filter.salon_id ? { salonId: filter.salon_id } : {}),
++    },
++    include: bookingInclude,
++    orderBy: { slotStart: 'desc' },
++    take: filter.limit,
++  });
++  res.json(bookings.map(bookingJson));
++});
+diff --git a/backend/src/auth/routes.ts b/backend/src/auth/routes.ts
+index 9907739..bd25658 100644
+--- a/backend/src/auth/routes.ts
++++ b/backend/src/auth/routes.ts
+@@ -5,7 +5,7 @@ import { z } from 'zod';
+ 
+ import { config } from '../config.js';
+ import { prisma } from '../db.js';
+-import { CodePurpose } from '../generated/prisma/enums.js';
++import { CodePurpose, Role } from '../generated/prisma/enums.js';
+ import { ApiError, conflict, forbidden, notFound } from '../lib/errors.js';
+ import { profileJson } from '../lib/serialize.js';
+ import { consumeCode, sendCode } from './codes.js';
+@@ -26,6 +26,23 @@ const password = z
+ const code = z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code from your email.');
+ 
+ const credentials = z.object({ email, password });
++
++/**
++ * Who can sign themselves up: customers, and shopkeepers (stored as the
++ * `owner` role) who then add and run their own salon. Admin is never
++ * self-assigned; an existing admin grants it under Users & roles.
++ */
++const selfServiceRole = z
++  .enum(['customer', 'owner', 'shopkeeper'], {
++    message: 'Choose customer or shopkeeper.',
++  })
++  .default('customer')
++  .transform((role) => (role === 'customer' ? Role.customer : Role.owner));
++
++const registration = credentials.extend({
++  role: selfServiceRole,
++  full_name: z.string().trim().max(80).optional(),
++});
+ const emailOnly = z.object({ email });
+ const emailAndCode = z.object({ email, code });
+ const refreshBody = z.object({ refresh_token: z.string().min(1) });
+@@ -45,18 +62,24 @@ const authLimiter = rateLimit({
+ 
+ export const authRouter = Router();
+ 
+-/** Creates an account (or updates an unverified one) and emails a code. */
++/**
++ * Creates an account (or updates an unverified one) and emails a code. The
++ * account is a customer unless `role` is `shopkeeper` (or `owner`).
++ */
+ authRouter.post('/register', authLimiter, async (req, res) => {
+-  const body = credentials.parse(req.body);
++  const body = registration.parse(req.body);
+   const passwordHash = await bcrypt.hash(body.password, BCRYPT_ROUNDS);
++  const fullName = body.full_name || null;
+ 
+   const existing = await prisma.user.findUnique({ where: { email: body.email } });
+   if (existing?.emailVerified) {
+     throw conflict('An account with this email already exists. Log in instead.');
+   }
++  // An unverified account was never used, so signing up again may change its type.
++  const data = { passwordHash, role: body.role, fullName };
+   const user = existing
+-    ? await prisma.user.update({ where: { id: existing.id }, data: { passwordHash } })
+-    : await prisma.user.create({ data: { email: body.email, passwordHash } });
++    ? await prisma.user.update({ where: { id: existing.id }, data })
++    : await prisma.user.create({ data: { email: body.email, ...data } });
+ 
+   await sendCode(user, CodePurpose.signup);
+   res.status(202).json({ message: `A verification code was sent to ${user.email}.` });
+diff --git a/backend/tests/roles.test.ts b/backend/tests/roles.test.ts
+index 49be783..5663f0e 100644
+--- a/backend/tests/roles.test.ts
++++ b/backend/tests/roles.test.ts
+@@ -2,7 +2,7 @@ import request from 'supertest';
+ import { describe, expect, it } from 'vitest';
+ 
+ import { Role } from '../src/generated/prisma/enums.js';
+-import { app, auth, createSalon, signUp } from './helpers.js';
++import { app, auth, createSalon, sentCodes, signUp, tomorrowAt } from './helpers.js';
+ 
+ const newSalon = {
+   name: 'New Salon',
+@@ -176,3 +176,100 @@ describe('admin: users and roles', () => {
+     expect(res.body.error).toMatch(/own role/);
+   });
+ });
++
++describe('shopkeeper self sign-up', () => {
++  async function register(body: Record<string, unknown>) {
++    await request(app).post('/auth/register').send({ password: 'correct-horse-1', ...body }).expect(202);
++    const res = await request(app)
++      .post('/auth/register/verify')
++      .send({ email: body.email, code: sentCodes.get(body.email as string) })
++      .expect(200);
++    return res.body as { user: { role: string; full_name: string | null }; access_token: string };
++  }
++
++  it('signs up as a customer by default', async () => {
++    const { user } = await register({ email: 'c@example.com' });
++    expect(user.role).toBe('customer');
++  });
++
++  it('a shopkeeper signs up, then adds and manages their own salon', async () => {
++    const { user, access_token } = await register({
++      email: 'shop@example.com',
++      role: 'shopkeeper',
++      full_name: 'Ravi Kumar',
++    });
++    expect(user).toMatchObject({ role: 'owner', full_name: 'Ravi Kumar' });
++
++    const headers = { Authorization: `Bearer ${access_token}` };
++    const salon = await request(app).post('/salons').set(headers).send(newSalon).expect(201);
++    const managed = await request(app).get('/salons/managed').set(headers).expect(200);
++    expect(managed.body.map((s: { id: number }) => s.id)).toEqual([salon.body.id]);
++    // Shopkeepers are not admins.
++    await request(app).get('/admin/users').set(headers).expect(403);
++  });
++
++  it('nobody can sign themselves up as an admin', async () => {
++    await request(app)
++      .post('/auth/register')
++      .send({ email: 'x@example.com', password: 'correct-horse-1', role: 'admin' })
++      .expect(400);
++  });
++});
++
++describe('admin: full access', () => {
++  it('only admins see stats and every booking', async () => {
++    const admin = await signUp('a@example.com', Role.admin);
++    const owner = await signUp('o@example.com', Role.owner);
++    const customer = await signUp('c@example.com');
++    const salon = await createSalon(owner);
++    await request(app)
++      .post('/bookings')
++      .set(auth(customer))
++      .send({ salon_id: salon.id, slot_start: tomorrowAt(10), service_ids: [salon.services[0]!.id] })
++      .expect(201);
++
++    for (const user of [owner, customer]) {
++      await request(app).get('/admin/stats').set(auth(user)).expect(403);
++      await request(app).get('/admin/bookings').set(auth(user)).expect(403);
++    }
++
++    const stats = await request(app).get('/admin/stats').set(auth(admin)).expect(200);
++    expect(stats.body.users).toEqual({ customer: 1, owner: 1, admin: 1, total: 3 });
++    expect(stats.body.salons).toEqual({ total: 1, without_owner: 0 });
++    expect(stats.body.bookings.confirmed).toBe(1);
++
++    const all = await request(app).get('/admin/bookings').set(auth(admin)).expect(200);
++    expect(all.body).toHaveLength(1);
++    expect(all.body[0].salons.name).toBe('Test Salon');
++
++    // Admins can cancel any booking.
++    await request(app).post(`/bookings/${all.body[0].id}/cancel`).set(auth(admin)).expect(200);
++    const cancelled = await request(app).get('/admin/bookings').query({ status: 'cancelled' }).set(auth(admin)).expect(200);
++    expect(cancelled.body).toHaveLength(1);
++  });
++
++  it('admins filter users by role', async () => {
++    const admin = await signUp('a@example.com', Role.admin);
++    await signUp('o@example.com', Role.owner);
++    await signUp('c@example.com');
++    const owners = await request(app).get('/admin/users').query({ role: 'owner' }).set(auth(admin)).expect(200);
++    expect(owners.body.map((u: { email: string }) => u.email)).toEqual(['o@example.com']);
++  });
++
++  it("admins delete users but not themselves; a deleted owner's salon stays", async () => {
++    const admin = await signUp('a@example.com', Role.admin);
++    const owner = await signUp('o@example.com', Role.owner);
++    const customer = await signUp('c@example.com');
++    const salon = await createSalon(owner);
++
++    await request(app).delete(`/admin/users/${owner.id}`).set(auth(customer)).expect(403);
++    await request(app).delete(`/admin/users/${admin.id}`).set(auth(admin)).expect(403);
++    await request(app).delete(`/admin/users/${owner.id}`).set(auth(admin)).expect(204);
++    await request(app).delete(`/admin/users/${owner.id}`).set(auth(admin)).expect(404);
++
++    // Their token no longer works, and their salon is left for an admin to reassign.
++    await request(app).get('/me').set(auth(owner)).expect(401);
++    const res = await request(app).get(`/salons/${salon.id}`).expect(200);
++    expect(res.body.owner_id).toBeNull();
++  });
++});
+diff --git a/lib/admin/admin_dashboard_screen.dart b/lib/admin/admin_dashboard_screen.dart
+new file mode 100644
+index 0000000..555784c
+--- /dev/null
++++ b/lib/admin/admin_dashboard_screen.dart
+@@ -0,0 +1,307 @@
++import 'package:flutter/material.dart';
++
++import '../core/theme.dart';
++import '../data/salon_repository.dart';
++import '../models/admin_stats.dart';
++import '../models/profile.dart';
++import '../owner/manage_salons_screen.dart';
++import 'all_bookings_screen.dart';
++import 'users_screen.dart';
++
++/// Admin-only home for running the whole app: headline numbers and shortcuts
++/// to every user, salon and booking. The server refuses all of it for anyone
++/// who is not an admin.
++class AdminDashboardScreen extends StatefulWidget {
++  const AdminDashboardScreen({super.key, required this.profile});
++
++  final Profile profile;
++
++  @override
++  State<AdminDashboardScreen> createState() => _AdminDashboardScreenState();
++}
++
++class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
++  final _repository = SalonRepository();
++  AdminStats? _stats;
++  String? _error;
++
++  @override
++  void initState() {
++    super.initState();
++    _load();
++  }
++
++  Future<void> _load() async {
++    try {
++      final stats = await _repository.fetchAdminStats();
++      if (!mounted) return;
++      setState(() {
++        _stats = stats;
++        _error = null;
++      });
++    } on RepositoryException catch (error) {
++      if (!mounted) return;
++      setState(() => _error = error.message);
++    }
++  }
++
++  Future<void> _open(Widget screen) async {
++    await Navigator.push(
++      context,
++      MaterialPageRoute<void>(builder: (_) => screen),
++    );
++    if (mounted) _load(); // numbers may have changed
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final stats = _stats;
++    return Scaffold(
++      appBar: AppBar(
++        title: const Text('Admin dashboard'),
++        actions: [
++          IconButton(
++            tooltip: 'Refresh',
++            icon: const Icon(Icons.refresh_rounded, color: AppColors.gold),
++            onPressed: _load,
++          ),
++        ],
++      ),
++      body: SafeArea(
++        child: RefreshIndicator(
++          color: AppColors.gold,
++          backgroundColor: AppColors.surface,
++          onRefresh: _load,
++          child: ListView(
++            padding: const EdgeInsets.all(AppSpacing.m),
++            children: [
++              if (stats == null)
++                Padding(
++                  padding: const EdgeInsets.symmetric(vertical: 60),
++                  child: Center(
++                    child: _error == null
++                        ? const CircularProgressIndicator(
++                            color: AppColors.gold,
++                          )
++                        : Text(
++                            _error!,
++                            textAlign: TextAlign.center,
++                            style: const TextStyle(
++                              color: AppColors.textSecondary,
++                            ),
++                          ),
++                  ),
++                )
++              else
++                ..._statsSection(stats),
++              const SizedBox(height: AppSpacing.l),
++              const _SectionTitle('Manage'),
++              _ActionTile(
++                icon: Icons.manage_accounts_rounded,
++                title: 'Users & roles',
++                subtitle: 'Find anyone, change their role or delete them',
++                onTap: () => _open(UsersScreen(profile: widget.profile)),
++              ),
++              _ActionTile(
++                icon: Icons.storefront_rounded,
++                title: 'All salons',
++                subtitle: 'Edit any salon, assign shopkeepers, open dashboards',
++                onTap: () =>
++                    _open(ManageSalonsScreen(profile: widget.profile)),
++              ),
++              _ActionTile(
++                icon: Icons.event_note_rounded,
++                title: 'All bookings',
++                subtitle: 'Every appointment across every salon',
++                onTap: () =>
++                    _open(AllBookingsScreen(profile: widget.profile)),
++              ),
++            ],
++          ),
++        ),
++      ),
++    );
++  }
++
++  List<Widget> _statsSection(AdminStats s) => [
++    const _SectionTitle('Overview'),
++    GridView.count(
++      crossAxisCount: 2,
++      shrinkWrap: true,
++      physics: const NeverScrollableScrollPhysics(),
++      mainAxisSpacing: AppSpacing.s,
++      crossAxisSpacing: AppSpacing.s,
++      childAspectRatio: 1.6,
++      children: [
++        _StatCard(
++          label: 'Users',
++          value: '${s.users}',
++          detail:
++              '${s.customers} customers · ${s.shopkeepers} shopkeepers · '
++              '${s.admins} admins',
++          icon: Icons.people_alt_rounded,
++        ),
++        _StatCard(
++          label: 'Salons',
++          value: '${s.salons}',
++          detail: s.salonsWithoutOwner == 0
++              ? 'All have a shopkeeper'
++              : '${s.salonsWithoutOwner} without a shopkeeper',
++          icon: Icons.storefront_rounded,
++          warn: s.salonsWithoutOwner > 0,
++        ),
++        _StatCard(
++          label: 'Today',
++          value: '${s.bookingsToday}',
++          detail: 'confirmed appointments',
++          icon: Icons.today_rounded,
++        ),
++        _StatCard(
++          label: 'Bookings',
++          value: '${s.confirmedBookings}',
++          detail:
++              'confirmed · ${s.cancelledBookings} cancelled'
++              '${s.pendingPayments > 0 ? ' · ${s.pendingPayments} awaiting payment' : ''}',
++          icon: Icons.event_available_rounded,
++        ),
++        _StatCard(
++          label: 'Paid online',
++          value: '₹${s.revenuePaidOnline}',
++          detail: 'all time, via Razorpay',
++          icon: Icons.payments_rounded,
++        ),
++        _StatCard(
++          label: 'Refunds due',
++          value: '${s.refundsDue}',
++          detail: s.refundsDue == 0
++              ? 'Nothing to refund'
++              : 'Refund from the Razorpay dashboard',
++          icon: Icons.undo_rounded,
++          warn: s.refundsDue > 0,
++        ),
++      ],
++    ),
++  ];
++}
++
++class _SectionTitle extends StatelessWidget {
++  const _SectionTitle(this.text);
++
++  final String text;
++
++  @override
++  Widget build(BuildContext context) => Padding(
++    padding: const EdgeInsets.only(bottom: AppSpacing.s),
++    child: Text(
++      text.toUpperCase(),
++      style: const TextStyle(
++        color: AppColors.textSecondary,
++        fontSize: 11,
++        letterSpacing: 1.4,
++        fontWeight: FontWeight.w700,
++      ),
++    ),
++  );
++}
++
++class _StatCard extends StatelessWidget {
++  const _StatCard({
++    required this.label,
++    required this.value,
++    required this.detail,
++    required this.icon,
++    this.warn = false,
++  });
++
++  final String label;
++  final String value;
++  final String detail;
++  final IconData icon;
++  final bool warn;
++
++  @override
++  Widget build(BuildContext context) {
++    final accent = warn ? AppColors.warning : AppColors.gold;
++    return Card(
++      child: Padding(
++        padding: const EdgeInsets.all(AppSpacing.m - 4),
++        child: Column(
++          crossAxisAlignment: CrossAxisAlignment.start,
++          children: [
++            Row(
++              children: [
++                Icon(icon, size: 16, color: accent),
++                const SizedBox(width: 6),
++                Expanded(
++                  child: Text(
++                    label,
++                    overflow: TextOverflow.ellipsis,
++                    style: const TextStyle(
++                      color: AppColors.textSecondary,
++                      fontSize: 12,
++                      fontWeight: FontWeight.w600,
++                    ),
++                  ),
++                ),
++              ],
++            ),
++            const Spacer(),
++            FittedBox(
++              fit: BoxFit.scaleDown,
++              alignment: Alignment.centerLeft,
++              child: Text(
++                value,
++                style: const TextStyle(
++                  color: AppColors.textPrimary,
++                  fontSize: 24,
++                  fontWeight: FontWeight.w800,
++                ),
++              ),
++            ),
++            const SizedBox(height: 2),
++            Text(
++              detail,
++              maxLines: 2,
++              overflow: TextOverflow.ellipsis,
++              style: TextStyle(
++                color: warn ? AppColors.warning : AppColors.textSecondary,
++                fontSize: 11,
++              ),
++            ),
++          ],
++        ),
++      ),
++    );
++  }
++}
++
++class _ActionTile extends StatelessWidget {
++  const _ActionTile({
++    required this.icon,
++    required this.title,
++    required this.subtitle,
++    required this.onTap,
++  });
++
++  final IconData icon;
++  final String title;
++  final String subtitle;
++  final VoidCallback onTap;
++
++  @override
++  Widget build(BuildContext context) => Padding(
++    padding: const EdgeInsets.only(bottom: AppSpacing.s),
++    child: Card(
++      child: ListTile(
++        leading: Icon(icon, color: AppColors.gold),
++        title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
++        subtitle: Text(
++          subtitle,
++          style: const TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
++        ),
++        trailing: const Icon(Icons.chevron_right_rounded),
++        onTap: onTap,
++      ),
++    ),
++  );
++}
+diff --git a/lib/admin/all_bookings_screen.dart b/lib/admin/all_bookings_screen.dart
+new file mode 100644
+index 0000000..fd384f9
+--- /dev/null
++++ b/lib/admin/all_bookings_screen.dart
+@@ -0,0 +1,210 @@
++import 'dart:async';
++
++import 'package:flutter/material.dart';
++
++import '../bookings/my_bookings_screen.dart' show BookingTile, confirmCancelBooking;
++import '../core/realtime.dart';
++import '../core/theme.dart';
++import '../data/salon_repository.dart';
++import '../models/profile.dart';
++import '../models/salon.dart';
++
++/// Admin-only: bookings across every salon, newest appointment first, with a
++/// status filter. Admins can cancel any active booking.
++class AllBookingsScreen extends StatefulWidget {
++  const AllBookingsScreen({super.key, required this.profile});
++
++  final Profile profile;
++
++  @override
++  State<AllBookingsScreen> createState() => _AllBookingsScreenState();
++}
++
++class _AllBookingsScreenState extends State<AllBookingsScreen> {
++  static const _filters = <(String?, String)>[
++    (null, 'All'),
++    ('confirmed', 'Confirmed'),
++    ('pending_payment', 'Awaiting payment'),
++    ('cancelled', 'Cancelled'),
++    ('expired', 'Expired'),
++  ];
++
++  final _repository = SalonRepository();
++  List<Booking>? _bookings;
++  String? _error;
++  String? _status;
++  String _query = '';
++  StreamSubscription<RealtimeEvent>? _live;
++  Timer? _liveReload;
++
++  @override
++  void initState() {
++    super.initState();
++    _load();
++    // Bookings change live; refresh at most once a second.
++    _live = Realtime.instance.events.listen((_) {
++      _liveReload?.cancel();
++      _liveReload = Timer(const Duration(seconds: 1), () {
++        if (mounted) _load();
++      });
++    });
++  }
++
++  @override
++  void dispose() {
++    _live?.cancel();
++    _liveReload?.cancel();
++    super.dispose();
++  }
++
++  Future<void> _load() async {
++    final status = _status;
++    try {
++      final bookings = await _repository.fetchAllBookings(status: status);
++      if (!mounted || status != _status) return;
++      setState(() {
++        _bookings = bookings;
++        _error = null;
++      });
++    } on RepositoryException catch (error) {
++      if (!mounted) return;
++      setState(() => _error = error.message);
++    }
++  }
++
++  void _setStatus(String? status) {
++    if (status == _status) return;
++    setState(() {
++      _status = status;
++      _bookings = null;
++    });
++    _load();
++  }
++
++  Future<void> _cancel(Booking booking) async {
++    if (!await confirmCancelBooking(context, booking) || !mounted) return;
++    try {
++      await _repository.cancelBooking(booking.id);
++      if (!mounted) return;
++      showAppMessage(
++        context,
++        booking.paid
++            ? 'Booking cancelled. It was paid online: refund it from the '
++                  'Razorpay dashboard.'
++            : 'Booking cancelled.',
++      );
++      await _load();
++    } on RepositoryException catch (error) {
++      if (mounted) showAppMessage(context, error.message);
++    }
++  }
++
++  @override
++  Widget build(BuildContext context) {
++    final now = DateTime.now();
++    final q = _query.trim().toLowerCase();
++    final visible = (_bookings ?? const <Booking>[])
++        .where(
++          (b) =>
++              q.isEmpty ||
++              b.salonName.toLowerCase().contains(q) ||
++              b.customerLabel.toLowerCase().contains(q) ||
++              b.customerEmail.toLowerCase().contains(q) ||
++              b.customerPhone.contains(q),
++        )
++        .toList();
++
++    return Scaffold(
++      appBar: AppBar(title: const Text('All bookings')),
++      body: SafeArea(
++        child: Column(
++          children: [
++            Padding(
++              padding: const EdgeInsets.fromLTRB(
++                AppSpacing.m,
++                AppSpacing.s,
++                AppSpacing.m,
++                AppSpacing.s,
++              ),
++              child: TextField(
++                onChanged: (v) => setState(() => _query = v),
++                decoration: const InputDecoration(
++                  hintText: 'Search salon, customer, email or phone',
++                  prefixIcon: Icon(Icons.search),
++                  contentPadding: EdgeInsets.zero,
++                ),
++              ),
++            ),
++            SizedBox(
++              height: 42,
++              child: ListView(
++                scrollDirection: Axis.horizontal,
++                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.m),
++                children: [
++                  for (final (value, label) in _filters)
++                    Padding(
++                      padding: const EdgeInsets.only(right: AppSpacing.s),
++                      child: ChoiceChip(
++                        label: Text(label),
++                        selected: _status == value,
++                        onSelected: (_) => _setStatus(value),
++                      ),
++                    ),
++                ],
++              ),
++            ),
++            Expanded(
++              child: _bookings == null
++                  ? Center(
++                      child: _error == null
++                          ? const CircularProgressIndicator(
++                              color: AppColors.gold,
++                            )
++                          : Text(
++                              _error!,
++                              style: const TextStyle(
++                                color: AppColors.textSecondary,
++                              ),
++                            ),
++                    )
++                  : RefreshIndicator(
++                      color: AppColors.gold,
++                      backgroundColor: AppColors.surface,
++                      onRefresh: _load,
++                      child: visible.isEmpty
++                          ? ListView(
++                              children: const [
++                                Padding(
++                                  padding: EdgeInsets.only(top: 120),
++                                  child: Text(
++                                    'No bookings here.',
++                                    textAlign: TextAlign.center,
++                                    style: TextStyle(
++                                      color: AppColors.textSecondary,
++                                    ),
++                                  ),
++                                ),
++                              ],
++                            )
++                          : ListView.builder(
++                              padding: const EdgeInsets.all(AppSpacing.m),
++                              itemCount: visible.length,
++                              itemBuilder: (_, i) {
++                                final b = visible[i];
++                                return BookingTile(
++                                  booking: b,
++                                  now: now,
++                                  title:
++                                      '${b.salonName} · ${b.customerLabel}',
++                                  onCancel: b.active ? () => _cancel(b) : null,
++                                );
++                              },
++                            ),
++                    ),
++            ),
++          ],
++        ),
++      ),
++    );
++  }
++}
+diff --git a/lib/admin/users_screen.dart b/lib/admin/users_screen.dart
+index 9c389ea..e5207f8 100644
+--- a/lib/admin/users_screen.dart
++++ b/lib/admin/users_screen.dart
+@@ -5,9 +5,9 @@ import '../data/salon_repository.dart';
+ import '../models/profile.dart';
+ import '../salons/home_screen.dart' show RoleBadge;
+ 
+-/// Admin-only: list every user and change their role. The database refuses
+-/// the request for anyone who is not an admin, and admins cannot change
+-/// their own role.
++/// Admin-only: list every user, filter by role, change roles and delete
++/// accounts. The server refuses all of it for anyone who is not an admin,
++/// and admins cannot change their own role or delete themselves.
+ class UsersScreen extends StatefulWidget {
+   const UsersScreen({super.key, required this.profile});
+ 
+@@ -17,11 +17,15 @@ class UsersScreen extends StatefulWidget {
+   State<UsersScreen> createState() => _UsersScreenState();
+ }
+ 
++/// Menu value for deleting an account; the others are role names.
++const _deleteAction = 'delete';
++
+ class _UsersScreenState extends State<UsersScreen> {
+   final _repository = SalonRepository();
+   List<Profile>? _profiles;
+   String? _error;
+   String _query = '';
++  AppRole? _roleFilter;
+   final Set<String> _saving = {};
+ 
+   @override
+@@ -84,6 +88,50 @@ class _UsersScreenState extends State<UsersScreen> {
+     }
+   }
+ 
++  Future<void> _delete(Profile user) async {
++    final ok = await showDialog<bool>(
++      context: context,
++      builder: (ctx) => AlertDialog(
++        backgroundColor: AppColors.surface,
++        title: const Text('Delete account?'),
++        content: Text(
++          '${user.displayName} will be signed out everywhere and their '
++          'bookings removed.'
++          '${user.isOwner ? ' Salons they own stay, without a shopkeeper, '
++                    'until you assign one.' : ''}'
++          ' This cannot be undone.',
++        ),
++        actions: [
++          TextButton(
++            onPressed: () => Navigator.pop(ctx, false),
++            child: const Text('Cancel'),
++          ),
++          ElevatedButton(
++            style: ElevatedButton.styleFrom(
++              backgroundColor: AppColors.error,
++              foregroundColor: Colors.white,
++            ),
++            onPressed: () => Navigator.pop(ctx, true),
++            child: const Text('Delete'),
++          ),
++        ],
++      ),
++    );
++    if (ok != true || !mounted) return;
++
++    setState(() => _saving.add(user.id));
++    try {
++      await _repository.deleteUser(user.id);
++      if (!mounted) return;
++      showAppMessage(context, '${user.displayName} was deleted.');
++      await _load();
++    } on RepositoryException catch (error) {
++      if (mounted) showAppMessage(context, error.message);
++    } finally {
++      if (mounted) setState(() => _saving.remove(user.id));
++    }
++  }
++
+   @override
+   Widget build(BuildContext context) {
+     final profiles = _profiles;
+@@ -92,9 +140,10 @@ class _UsersScreenState extends State<UsersScreen> {
+         profiles
+             ?.where(
+               (p) =>
+-                  q.isEmpty ||
+-                  p.email.toLowerCase().contains(q) ||
+-                  (p.fullName?.toLowerCase().contains(q) ?? false),
++                  (_roleFilter == null || p.role == _roleFilter) &&
++                  (q.isEmpty ||
++                      p.email.toLowerCase().contains(q) ||
++                      (p.fullName?.toLowerCase().contains(q) ?? false)),
+             )
+             .toList() ??
+         [];
+@@ -124,10 +173,39 @@ class _UsersScreenState extends State<UsersScreen> {
+                       ),
+                     ),
+                   ),
++                  SizedBox(
++                    height: 42,
++                    child: ListView(
++                      scrollDirection: Axis.horizontal,
++                      padding: const EdgeInsets.symmetric(
++                        horizontal: AppSpacing.m,
++                      ),
++                      children: [
++                        for (final role in <AppRole?>[null, ...AppRole.values])
++                          Padding(
++                            padding: const EdgeInsets.only(
++                              right: AppSpacing.s,
++                            ),
++                            child: ChoiceChip(
++                              label: Text(
++                                role == null
++                                    ? 'All (${profiles.length})'
++                                    : '${role.label}s '
++                                          '(${profiles.where((p) => p.role == role).length})',
++                              ),
++                              selected: _roleFilter == role,
++                              onSelected: (_) =>
++                                  setState(() => _roleFilter = role),
++                            ),
++                          ),
++                      ],
++                    ),
++                  ),
++                  const SizedBox(height: AppSpacing.s),
+                   const Padding(
+                     padding: EdgeInsets.symmetric(horizontal: AppSpacing.m),
+                     child: Text(
+-                      'Customers book. Salon owners also manage the salons '
++                      'Customers book. Shopkeepers also run the salons '
+                       'they own. Admins manage everything.',
+                       style: TextStyle(
+                         color: AppColors.textSecondary,
+@@ -197,20 +275,30 @@ class _UsersScreenState extends State<UsersScreen> {
+                 ),
+               )
+             else
+-              PopupMenuButton<AppRole>(
++              PopupMenuButton<String>(
+                 tooltip: isMe
+-                    ? 'You cannot change your own role'
+-                    : 'Change role',
++                    ? 'You cannot change your own account here'
++                    : 'Change role or delete',
+                 enabled: !isMe,
+                 color: AppColors.surface,
+-                onSelected: (role) => _setRole(user, role),
++                onSelected: (value) => value == _deleteAction
++                    ? _delete(user)
++                    : _setRole(user, AppRole.parse(value)),
+                 itemBuilder: (_) => [
+                   for (final role in AppRole.values)
+                     CheckedPopupMenuItem(
+-                      value: role,
++                      value: role.name,
+                       checked: role == user.role,
+                       child: Text(role.label),
+                     ),
++                  const PopupMenuDivider(),
++                  const PopupMenuItem(
++                    value: _deleteAction,
++                    child: Text(
++                      'Delete account',
++                      style: TextStyle(color: AppColors.error),
++                    ),
++                  ),
+                 ],
+                 icon: Icon(
+                   Icons.manage_accounts_rounded,
+diff --git a/lib/auth/auth_api.dart b/lib/auth/auth_api.dart
+index 6245f35..068502c 100644
+--- a/lib/auth/auth_api.dart
++++ b/lib/auth/auth_api.dart
+@@ -15,10 +15,21 @@ class AuthApi {
+   ApiClient get _api => ApiClient.instance;
+ 
+   /// Creates the account and emails a 6-digit verification code.
+-  Future<void> register(String email, String password) =>
++  ///
++  /// [asShopkeeper] makes a shopkeeper account (can add and run their own
++  /// salon); otherwise a customer account. Admin is never self-assigned.
++  Future<void> register(
++    String email,
++    String password, {
++    bool asShopkeeper = false,
++    String? fullName,
++  }) =>
+       _call(() => _api.postPublic('/auth/register', {
+             'email': email,
+             'password': password,
++            'role': asShopkeeper ? 'shopkeeper' : 'customer',
++            if (fullName != null && fullName.trim().isNotEmpty)
++              'full_name': fullName.trim(),
+           }));
+ 
+   Future<void> login(String email, String password) => _signIn(
+diff --git a/lib/auth/auth_screen.dart b/lib/auth/auth_screen.dart
+index 6d1e6aa..7362ddb 100644
+--- a/lib/auth/auth_screen.dart
++++ b/lib/auth/auth_screen.dart
+@@ -12,7 +12,7 @@ const _gold = Color(0xFFD4AF37);
+ const _muted = Color(0xFF9A9AA2);
+ const _line = Color(0xFF34343A);
+ 
+-/// Local/offline sign-up and login demo.
++/// Sign-up (as a customer or a shopkeeper) and login.
+ class AuthScreen extends StatefulWidget {
+   const AuthScreen({super.key});
+ 
+@@ -26,8 +26,12 @@ class _AuthScreenState extends State<AuthScreen> {
+   final _passwordController = TextEditingController();
+   final _confirmPasswordController = TextEditingController();
+   final _codeController = TextEditingController();
++  final _nameController = TextEditingController();
+   final _api = AuthApi();
+ 
++  /// Sign-up only: a shopkeeper account adds and runs its own salon.
++  bool _asShopkeeper = false;
++
+   _AuthMode _mode = _AuthMode.register;
+   bool _awaitingCode = false;
+   bool _busy = false;
+@@ -51,6 +55,7 @@ class _AuthScreenState extends State<AuthScreen> {
+     _passwordController.dispose();
+     _confirmPasswordController.dispose();
+     _codeController.dispose();
++    _nameController.dispose();
+     _resendTimer?.cancel();
+     super.dispose();
+   }
+@@ -61,7 +66,12 @@ class _AuthScreenState extends State<AuthScreen> {
+     final email = _emailController.text.trim();
+     try {
+       if (_isRegistering) {
+-        await _api.register(email, _passwordController.text);
++        await _api.register(
++          email,
++          _passwordController.text,
++          asShopkeeper: _asShopkeeper,
++          fullName: _nameController.text,
++        );
+         if (!mounted) return;
+         setState(() {
+           _pendingEmail = email;
+@@ -218,7 +228,9 @@ class _AuthScreenState extends State<AuthScreen> {
+                         _awaitingCode
+                             ? 'Enter the 6-digit code we sent to $_pendingEmail.'
+                             : _isRegistering
+-                            ? 'Create an account to discover and book nearby salons.'
++                            ? _asShopkeeper
++                                  ? 'Create a shopkeeper account to list your salon and take bookings.'
++                                  : 'Create an account to discover and book nearby salons.'
+                             : 'Sign in to find your next salon experience.',
+                         style: const TextStyle(
+                           color: _muted,
+@@ -342,6 +354,32 @@ class _AuthScreenState extends State<AuthScreen> {
+       child: Column(
+         crossAxisAlignment: CrossAxisAlignment.stretch,
+         children: [
++          if (_isRegistering) ...[
++            _label('I AM A'),
++            const SizedBox(height: 8),
++            _buildAccountTypePicker(),
++            const SizedBox(height: 19),
++            _label(_asShopkeeper ? 'YOUR NAME (OWNER)' : 'YOUR NAME'),
++            const SizedBox(height: 8),
++            TextFormField(
++              controller: _nameController,
++              textInputAction: TextInputAction.next,
++              textCapitalization: TextCapitalization.words,
++              autofillHints: const [AutofillHints.name],
++              decoration: _inputDecoration(
++                hint: 'Full name',
++                icon: Icons.person_outline_rounded,
++              ),
++              validator: (value) {
++                final name = value?.trim() ?? '';
++                if (_asShopkeeper && name.isEmpty) {
++                  return 'Enter your name so customers know who runs the salon.';
++                }
++                return name.length > 80 ? 'Use at most 80 characters.' : null;
++              },
++            ),
++            const SizedBox(height: 19),
++          ],
+           _label('EMAIL ADDRESS'),
+           const SizedBox(height: 8),
+           TextFormField(
+@@ -429,7 +467,7 @@ class _AuthScreenState extends State<AuthScreen> {
+           const SizedBox(height: 26),
+           _primaryButton(
+             label: _isRegistering
+-                ? 'Create account'
++                ? (_asShopkeeper ? 'Create shopkeeper account' : 'Create account')
+                 : _loginWithCode
+                 ? 'Send code'
+                 : 'Continue',
+@@ -438,7 +476,10 @@ class _AuthScreenState extends State<AuthScreen> {
+           const SizedBox(height: 14),
+           Text(
+             _isRegistering
+-                ? 'We’ll email you a one-time code to verify your account.'
++                ? _asShopkeeper
++                      ? 'We’ll email you a code to verify. Then add your salon '
++                            'from the account menu.'
++                      : 'We’ll email you a one-time code to verify your account.'
+                 : _loginWithCode
+                 ? 'We’ll email you a 6-digit code. No password needed.'
+                 : 'Sign in securely with your email and password.',
+@@ -468,6 +509,78 @@ class _AuthScreenState extends State<AuthScreen> {
+     );
+   }
+ 
++  Widget _buildAccountTypePicker() {
++    return Row(
++      children: [
++        _accountTypeOption(
++          shopkeeper: false,
++          icon: Icons.person_rounded,
++          title: 'Customer',
++          subtitle: 'Find & book salons',
++        ),
++        const SizedBox(width: 10),
++        _accountTypeOption(
++          shopkeeper: true,
++          icon: Icons.storefront_rounded,
++          title: 'Shopkeeper',
++          subtitle: 'List & run my salon',
++        ),
++      ],
++    );
++  }
++
++  Widget _accountTypeOption({
++    required bool shopkeeper,
++    required IconData icon,
++    required String title,
++    required String subtitle,
++  }) {
++    final selected = _asShopkeeper == shopkeeper;
++    return Expanded(
++      child: Semantics(
++        selected: selected,
++        button: true,
++        label: '$title account',
++        child: InkWell(
++          borderRadius: BorderRadius.circular(13),
++          onTap: _busy ? null : () => setState(() => _asShopkeeper = shopkeeper),
++          child: AnimatedContainer(
++            duration: const Duration(milliseconds: 160),
++            padding: const EdgeInsets.all(14),
++            decoration: BoxDecoration(
++              color: selected ? _gold.withValues(alpha: 0.12) : _panel,
++              borderRadius: BorderRadius.circular(13),
++              border: Border.all(
++                color: selected ? _gold : _line,
++                width: selected ? 1.4 : 1,
++              ),
++            ),
++            child: Column(
++              crossAxisAlignment: CrossAxisAlignment.start,
++              children: [
++                Icon(icon, color: selected ? _gold : _muted, size: 22),
++                const SizedBox(height: 8),
++                Text(
++                  title,
++                  style: TextStyle(
++                    color: selected ? Colors.white : const Color(0xFFD0D0D6),
++                    fontWeight: FontWeight.w700,
++                    fontSize: 14,
++                  ),
++                ),
++                const SizedBox(height: 2),
++                Text(
++                  subtitle,
++                  style: const TextStyle(color: _muted, fontSize: 11.5),
++                ),
++              ],
++            ),
++          ),
++        ),
++      ),
++    );
++  }
++
+   Widget _buildOtpForm() {
+     return Column(
+       crossAxisAlignment: CrossAxisAlignment.stretch,
+diff --git a/lib/data/salon_repository.dart b/lib/data/salon_repository.dart
+index 18a6ac4..b2138e3 100644
+--- a/lib/data/salon_repository.dart
++++ b/lib/data/salon_repository.dart
+@@ -1,4 +1,5 @@
+ import '../core/api_client.dart';
++import '../models/admin_stats.dart';
+ import '../models/profile.dart';
+ import '../models/salon.dart';
+ 
+@@ -67,6 +68,27 @@ class SalonRepository {
+         (await _list(_api.get('/admin/users'))).map(Profile.fromJson).toList(),
+   );
+ 
++  /// Admin only: deletes the account, its bookings and sessions. Salons it
++  /// owned stay, without an owner.
++  Future<void> deleteUser(String userId) =>
++      _guard(() => _api.delete('/admin/users/$userId'));
++
++  /// Admin only: headline numbers for the admin dashboard.
++  Future<AdminStats> fetchAdminStats() => _guard(
++    () async => AdminStats.fromJson(await _map(_api.get('/admin/stats'))),
++  );
++
++  /// Admin only: bookings across every salon, newest first. [status] is
++  /// `confirmed`, `pending_payment`, `cancelled` or `expired`.
++  Future<List<Booking>> fetchAllBookings({String? status}) => _guard(
++    () async => (await _list(
++      _api.get(
++        '/admin/bookings',
++        query: {'status': ?status},
++      ),
++    )).map(Booking.fromJson).toList(),
++  );
++
+   Future<void> setUserRole(String userId, AppRole role) => _guard(
+     () => _api.patch('/admin/users/$userId/role', {'role': role.name}),
+   );
+diff --git a/lib/main.dart b/lib/main.dart
+index a12f3ca..801997f 100644
+--- a/lib/main.dart
++++ b/lib/main.dart
+@@ -4,11 +4,13 @@
+ //   lib/auth/       sign-up, login, session gate (stay signed in, logout)
+ //   lib/salons/     salon list and detail / booking
+ //   lib/bookings/   the signed-in user's bookings
+-//   lib/owner/      salon owners and admins manage salons, services, bookings
+-//   lib/admin/      admins assign roles
++//   lib/owner/      shopkeepers and admins manage salons, services, bookings
++//   lib/admin/      admin dashboard, all bookings, users & roles
+ //   lib/data/       local in-memory data
+ //
+-// Roles (customer / owner / admin) are kept locally for this demo app.
++// Roles: customer, shopkeeper (`owner` in the API) and admin. People pick
++// customer or shopkeeper when they sign up; admins are made by other admins.
++// The server checks the role on every request.
+ // =============================================================================
+ 
+ import 'package:flutter/material.dart';
+diff --git a/lib/models/admin_stats.dart b/lib/models/admin_stats.dart
+new file mode 100644
+index 0000000..b6b3aed
+--- /dev/null
++++ b/lib/models/admin_stats.dart
+@@ -0,0 +1,57 @@
++/// Headline numbers for the admin dashboard (`GET /admin/stats`).
++class AdminStats {
++  const AdminStats({
++    required this.customers,
++    required this.shopkeepers,
++    required this.admins,
++    required this.salons,
++    required this.salonsWithoutOwner,
++    required this.confirmedBookings,
++    required this.cancelledBookings,
++    required this.pendingPayments,
++    required this.bookingsToday,
++    required this.revenuePaidOnline,
++    required this.refundsDue,
++  });
++
++  final int customers;
++  final int shopkeepers;
++  final int admins;
++  final int salons;
++  final int salonsWithoutOwner;
++  final int confirmedBookings;
++  final int cancelledBookings;
++  final int pendingPayments;
++
++  /// Confirmed appointments today.
++  final int bookingsToday;
++
++  /// INR paid through Razorpay, all time.
++  final int revenuePaidOnline;
++
++  /// Paid online then cancelled; refund from the Razorpay dashboard.
++  final int refundsDue;
++
++  int get users => customers + shopkeepers + admins;
++
++  factory AdminStats.fromJson(Map<String, dynamic> json) {
++    int n(Map<String, dynamic>? m, String key) =>
++        (m?[key] as num?)?.toInt() ?? 0;
++    final users = json['users'] as Map<String, dynamic>?;
++    final salons = json['salons'] as Map<String, dynamic>?;
++    final bookings = json['bookings'] as Map<String, dynamic>?;
++    return AdminStats(
++      customers: n(users, 'customer'),
++      shopkeepers: n(users, 'owner'),
++      admins: n(users, 'admin'),
++      salons: n(salons, 'total'),
++      salonsWithoutOwner: n(salons, 'without_owner'),
++      confirmedBookings: n(bookings, 'confirmed'),
++      cancelledBookings: n(bookings, 'cancelled') + n(bookings, 'expired'),
++      pendingPayments: n(bookings, 'pending_payment'),
++      bookingsToday: n(bookings, 'today'),
++      revenuePaidOnline: n(json, 'revenue_paid_online'),
++      refundsDue: n(json, 'refunds_due'),
++    );
++  }
++}
+diff --git a/lib/models/profile.dart b/lib/models/profile.dart
+index dd2535c..d2e427a 100644
+--- a/lib/models/profile.dart
++++ b/lib/models/profile.dart
+@@ -1,4 +1,5 @@
+-/// Roles used by the local demo app to decide what to show.
++/// Account roles, as the API names them. `owner` is the shopkeeper: someone
++/// who signed up to run their own salon.
+ enum AppRole {
+   customer,
+   owner,
+@@ -11,7 +12,7 @@ enum AppRole {
+ 
+   String get label => switch (this) {
+     AppRole.customer => 'Customer',
+-    AppRole.owner => 'Salon owner',
++    AppRole.owner => 'Shopkeeper',
+     AppRole.admin => 'Admin',
+   };
+ }
+@@ -31,6 +32,9 @@ class Profile {
+ 
+   bool get isAdmin => role == AppRole.admin;
+   bool get isOwner => role == AppRole.owner;
++
++  /// Same as [isOwner]: shopkeepers run the salons they own.
++  bool get isShopkeeper => isOwner;
+   bool get isGuest => id == 'guest';
+ 
+   /// Owners manage their own salons; admins manage every salon.
+diff --git a/lib/owner/manage_salons_screen.dart b/lib/owner/manage_salons_screen.dart
+index 6452393..b6fe249 100644
+--- a/lib/owner/manage_salons_screen.dart
++++ b/lib/owner/manage_salons_screen.dart
+@@ -7,7 +7,7 @@ import '../models/salon.dart';
+ import 'salon_editor_screen.dart';
+ import 'staff_dashboard_screen.dart';
+ 
+-/// Owners see the salons they own; admins see every salon.
++/// Shopkeepers see the salons they own; admins see every salon.
+ class ManageSalonsScreen extends StatefulWidget {
+   const ManageSalonsScreen({super.key, required this.profile});
+ 
+@@ -107,8 +107,9 @@ class _ManageSalonsScreenState extends State<ManageSalonsScreen> {
+                         child: Text(
+                           widget.profile.isAdmin
+                               ? 'No salons yet. Add the first one.'
+-                              : 'You do not own any salons yet. Add yours, '
+-                                    'or ask an admin to assign one to you.',
++                              : 'You have not added a salon yet. Tap "Add '
++                                    'salon" to list yours, then add services '
++                                    'and chairs so customers can book.',
+                           textAlign: TextAlign.center,
+                           style: const TextStyle(
+                             color: AppColors.textSecondary,
+@@ -134,7 +135,7 @@ class _ManageSalonsScreenState extends State<ManageSalonsScreen> {
+                               '${s.type} • ${s.services.length} services • '
+                               '${s.isOpen(now) ? 'open, ${s.queue} waiting' : 'closed'}'
+                               '${s.chairs.isEmpty ? '' : ' • ${s.freeChairs}/${s.chairs.length} chairs free'}'
+-                              '${widget.profile.isAdmin && s.ownerId == null ? ' • no owner' : ''}',
++                              '${widget.profile.isAdmin && s.ownerId == null ? ' • no shopkeeper' : ''}',
+                               style: const TextStyle(
+                                 color: AppColors.textSecondary,
+                               ),
+diff --git a/lib/owner/salon_editor_screen.dart b/lib/owner/salon_editor_screen.dart
+index 1ac239b..6a0ee1d 100644
+--- a/lib/owner/salon_editor_screen.dart
++++ b/lib/owner/salon_editor_screen.dart
+@@ -412,15 +412,15 @@ class _DetailsTabState extends State<_DetailsTab>
+             DropdownButtonFormField<String?>(
+               initialValue: _ownerId,
+               decoration: const InputDecoration(
+-                labelText: 'Owner',
++                labelText: 'Shopkeeper',
+                 helperText:
+-                    'Only users with the Salon owner role are listed. '
++                    'Only users with the Shopkeeper role are listed. '
+                     'Assign roles under Users & roles.',
+               ),
+               items: [
+                 const DropdownMenuItem<String?>(
+                   value: null,
+-                  child: Text('No owner (admins only)'),
++                  child: Text('No shopkeeper (admins only)'),
+                 ),
+                 for (final p in _owners ?? const <Profile>[])
+                   DropdownMenuItem<String?>(
+diff --git a/lib/salons/home_screen.dart b/lib/salons/home_screen.dart
+index d76af06..9179c1b 100644
+--- a/lib/salons/home_screen.dart
++++ b/lib/salons/home_screen.dart
+@@ -3,6 +3,7 @@ import 'dart:async';
+ import 'package:flutter/material.dart';
+ import 'package:geolocator/geolocator.dart';
+ 
++import '../admin/admin_dashboard_screen.dart';
+ import '../admin/users_screen.dart';
+ import '../auth/session_gate.dart';
+ import '../bookings/my_bookings_screen.dart';
+@@ -20,7 +21,15 @@ import 'salon_detail_page.dart';
+ 
+ enum SortBy { nearest, leastWait }
+ 
+-enum _MenuAction { signIn, bookings, dashboard, manageSalons, users, logout }
++enum _MenuAction {
++  signIn,
++  bookings,
++  dashboard,
++  manageSalons,
++  admin,
++  users,
++  logout,
++}
+ 
+ class HomeScreen extends StatefulWidget {
+   const HomeScreen({
+@@ -224,6 +233,8 @@ class _HomeScreenState extends State<HomeScreen> {
+         openStaffDashboard(context, widget.profile);
+       case _MenuAction.manageSalons:
+         _push(ManageSalonsScreen(profile: widget.profile));
++      case _MenuAction.admin:
++        _push(AdminDashboardScreen(profile: widget.profile));
+       case _MenuAction.users:
+         _push(UsersScreen(profile: widget.profile));
+       case _MenuAction.logout:
+@@ -287,6 +298,20 @@ class _HomeScreenState extends State<HomeScreen> {
+               style: const TextStyle(color: AppColors.warning, fontSize: 12.5),
+             ),
+           ),
++        if (widget.profile.isShopkeeper &&
++            !_salons.any((s) => s.ownerId == widget.profile.id))
++          Padding(
++            padding: const EdgeInsets.fromLTRB(
++              AppSpacing.m,
++              AppSpacing.s,
++              AppSpacing.m,
++              0,
++            ),
++            child: _SetUpSalonCard(
++              onTap: () =>
++                  _push(ManageSalonsScreen(profile: widget.profile)),
++            ),
++          ),
+         if (_myToken != null)
+           Padding(
+             padding: const EdgeInsets.fromLTRB(
+@@ -511,6 +536,14 @@ class _AccountMenu extends StatelessWidget {
+               title: Text(profile.isAdmin ? 'Manage salons' : 'My salons'),
+             ),
+           ),
++        if (!profile.isGuest && profile.isAdmin)
++          const PopupMenuItem(
++            value: _MenuAction.admin,
++            child: ListTile(
++              leading: Icon(Icons.insights_rounded, color: AppColors.gold),
++              title: Text('Admin dashboard'),
++            ),
++          ),
+         if (!profile.isGuest && profile.isAdmin)
+           const PopupMenuItem(
+             value: _MenuAction.users,
+@@ -548,6 +581,32 @@ class _AccountMenu extends StatelessWidget {
+   }
+ }
+ 
++/// Shown to a shopkeeper who has not added a salon yet.
++class _SetUpSalonCard extends StatelessWidget {
++  const _SetUpSalonCard({required this.onTap});
++
++  final VoidCallback onTap;
++
++  @override
++  Widget build(BuildContext context) => Card(
++    color: AppColors.gold.withValues(alpha: 0.12),
++    child: ListTile(
++      onTap: onTap,
++      leading: const Icon(Icons.add_business_rounded, color: AppColors.gold),
++      title: const Text(
++        'Set up your salon',
++        style: TextStyle(fontWeight: FontWeight.w700),
++      ),
++      subtitle: const Text(
++        'Add your salon, services and chairs so customers can find and '
++        'book you.',
++        style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
++      ),
++      trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.gold),
++    ),
++  );
++}
++
+ class RoleBadge extends StatelessWidget {
+   const RoleBadge({super.key, required this.role});
+ 
+diff --git a/test/admin_stats_test.dart b/test/admin_stats_test.dart
+new file mode 100644
+index 0000000..96a2b92
+--- /dev/null
++++ b/test/admin_stats_test.dart
+@@ -0,0 +1,47 @@
++import 'package:flutter_test/flutter_test.dart';
++
++import 'package:flutter_first_app/models/admin_stats.dart';
++import 'package:flutter_first_app/models/profile.dart';
++
++void main() {
++  test('parses the admin stats response', () {
++    final stats = AdminStats.fromJson({
++      'users': {'customer': 5, 'owner': 2, 'admin': 1, 'total': 8},
++      'salons': {'total': 3, 'without_owner': 1},
++      'bookings': {
++        'confirmed': 10,
++        'pending_payment': 1,
++        'cancelled': 2,
++        'expired': 1,
++        'total': 14,
++        'today': 4,
++      },
++      'revenue_paid_online': 2500,
++      'refunds_due': 1,
++    });
++    expect(stats.users, 8);
++    expect(stats.shopkeepers, 2);
++    expect(stats.salonsWithoutOwner, 1);
++    expect(stats.cancelledBookings, 3); // cancelled + expired
++    expect(stats.bookingsToday, 4);
++    expect(stats.revenuePaidOnline, 2500);
++  });
++
++  test('missing numbers default to zero', () {
++    final stats = AdminStats.fromJson({});
++    expect(stats.users, 0);
++    expect(stats.revenuePaidOnline, 0);
++  });
++
++  test('the owner role is shown as Shopkeeper', () {
++    expect(AppRole.owner.label, 'Shopkeeper');
++    final profile = Profile.fromJson({
++      'id': 'u1',
++      'email': 's@example.com',
++      'role': 'owner',
++    });
++    expect(profile.isShopkeeper, isTrue);
++    expect(profile.canManageSalons, isTrue);
++    expect(profile.isAdmin, isFalse);
++  });
++}
+diff --git a/test/auth_screen_test.dart b/test/auth_screen_test.dart
+index 8d6c0a9..01721c4 100644
+--- a/test/auth_screen_test.dart
++++ b/test/auth_screen_test.dart
+@@ -30,6 +30,37 @@ void main() {
+     expect(find.text('Email me a code instead'), findsOneWidget);
+   });
+ 
++  testWidgets('sign-up offers customer or shopkeeper accounts', (
++    WidgetTester tester,
++  ) async {
++    await tester.pumpWidget(const MaterialApp(home: AuthScreen()));
++
++    expect(find.text('I AM A'), findsOneWidget);
++    expect(find.text('Customer'), findsOneWidget);
++    expect(find.text('Shopkeeper'), findsOneWidget);
++    // Customer is the default.
++    expect(find.text('Create shopkeeper account'), findsNothing);
++
++    await tester.tap(find.text('Shopkeeper'));
++    await tester.pumpAndSettle();
++    expect(find.text('Create shopkeeper account'), findsOneWidget);
++    expect(find.text('YOUR NAME (OWNER)'), findsOneWidget);
++
++    // A shopkeeper must give a name.
++    await tester.ensureVisible(find.text('Create shopkeeper account'));
++    await tester.tap(find.text('Create shopkeeper account'));
++    await tester.pumpAndSettle();
++    expect(
++      find.text('Enter your name so customers know who runs the salon.'),
++      findsOneWidget,
++    );
++
++    // Logging in has no account type.
++    await tester.tap(find.text('Log in'));
++    await tester.pumpAndSettle();
++    expect(find.text('I AM A'), findsNothing);
++  });
++
+   testWidgets('starts directly on the salon browser without a login page', (
+     WidgetTester tester,
+   ) async {
+    FlutterSecureStorage.setMockInitialValues({}); // nothing saved
+    await tester.pumpWidget(const MyApp());
+    await tester.pump();
+
+    expect(find.text('Salons near you'), findsOneWidget);
+    expect(find.text('Create account'), findsNothing);
+    expect(find.text('Log in'), findsNothing);
+   });
+ }

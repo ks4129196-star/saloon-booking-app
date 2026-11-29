@@ -12,7 +12,7 @@ const _gold = Color(0xFFD4AF37);
 const _muted = Color(0xFF9A9AA2);
 const _line = Color(0xFF34343A);
 
-/// Local/offline sign-up and login demo.
+/// Sign-up (as a customer or a shopkeeper) and login.
 class AuthScreen extends StatefulWidget {
   const AuthScreen({super.key});
 
@@ -26,7 +26,11 @@ class _AuthScreenState extends State<AuthScreen> {
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
   final _codeController = TextEditingController();
+  final _nameController = TextEditingController();
   final _api = AuthApi();
+
+  /// Sign-up only: a shopkeeper account adds and runs its own salon.
+  bool _asShopkeeper = false;
 
   _AuthMode _mode = _AuthMode.register;
   bool _awaitingCode = false;
@@ -51,6 +55,7 @@ class _AuthScreenState extends State<AuthScreen> {
     _passwordController.dispose();
     _confirmPasswordController.dispose();
     _codeController.dispose();
+    _nameController.dispose();
     _resendTimer?.cancel();
     super.dispose();
   }
@@ -61,7 +66,12 @@ class _AuthScreenState extends State<AuthScreen> {
     final email = _emailController.text.trim();
     try {
       if (_isRegistering) {
-        await _api.register(email, _passwordController.text);
+        await _api.register(
+          email,
+          _passwordController.text,
+          asShopkeeper: _asShopkeeper,
+          fullName: _nameController.text,
+        );
         if (!mounted) return;
         setState(() {
           _pendingEmail = email;
@@ -218,7 +228,9 @@ class _AuthScreenState extends State<AuthScreen> {
                         _awaitingCode
                             ? 'Enter the 6-digit code we sent to $_pendingEmail.'
                             : _isRegistering
-                            ? 'Create an account to discover and book nearby salons.'
+                            ? _asShopkeeper
+                                  ? 'Create a shopkeeper account to list your salon and take bookings.'
+                                  : 'Create an account to discover and book nearby salons.'
                             : 'Sign in to find your next salon experience.',
                         style: const TextStyle(
                           color: _muted,
@@ -342,6 +354,32 @@ class _AuthScreenState extends State<AuthScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (_isRegistering) ...[
+            _label('I AM A'),
+            const SizedBox(height: 8),
+            _buildAccountTypePicker(),
+            const SizedBox(height: 19),
+            _label(_asShopkeeper ? 'YOUR NAME (OWNER)' : 'YOUR NAME'),
+            const SizedBox(height: 8),
+            TextFormField(
+              controller: _nameController,
+              textInputAction: TextInputAction.next,
+              textCapitalization: TextCapitalization.words,
+              autofillHints: const [AutofillHints.name],
+              decoration: _inputDecoration(
+                hint: 'Full name',
+                icon: Icons.person_outline_rounded,
+              ),
+              validator: (value) {
+                final name = value?.trim() ?? '';
+                if (_asShopkeeper && name.isEmpty) {
+                  return 'Enter your name so customers know who runs the salon.';
+                }
+                return name.length > 80 ? 'Use at most 80 characters.' : null;
+              },
+            ),
+            const SizedBox(height: 19),
+          ],
           _label('EMAIL ADDRESS'),
           const SizedBox(height: 8),
           TextFormField(
@@ -429,7 +467,9 @@ class _AuthScreenState extends State<AuthScreen> {
           const SizedBox(height: 26),
           _primaryButton(
             label: _isRegistering
-                ? 'Create account'
+                ? (_asShopkeeper
+                      ? 'Create shopkeeper account'
+                      : 'Create account')
                 : _loginWithCode
                 ? 'Send code'
                 : 'Continue',
@@ -438,7 +478,10 @@ class _AuthScreenState extends State<AuthScreen> {
           const SizedBox(height: 14),
           Text(
             _isRegistering
-                ? 'We’ll email you a one-time code to verify your account.'
+                ? _asShopkeeper
+                      ? 'We’ll email you a code to verify. Then add your salon '
+                            'from the account menu.'
+                      : 'We’ll email you a one-time code to verify your account.'
                 : _loginWithCode
                 ? 'We’ll email you a 6-digit code. No password needed.'
                 : 'Sign in securely with your email and password.',
@@ -464,6 +507,80 @@ class _AuthScreenState extends State<AuthScreen> {
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildAccountTypePicker() {
+    return Row(
+      children: [
+        _accountTypeOption(
+          shopkeeper: false,
+          icon: Icons.person_rounded,
+          title: 'Customer',
+          subtitle: 'Find & book salons',
+        ),
+        const SizedBox(width: 10),
+        _accountTypeOption(
+          shopkeeper: true,
+          icon: Icons.storefront_rounded,
+          title: 'Shopkeeper',
+          subtitle: 'List & run my salon',
+        ),
+      ],
+    );
+  }
+
+  Widget _accountTypeOption({
+    required bool shopkeeper,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+  }) {
+    final selected = _asShopkeeper == shopkeeper;
+    return Expanded(
+      child: Semantics(
+        selected: selected,
+        button: true,
+        label: '$title account',
+        child: InkWell(
+          borderRadius: BorderRadius.circular(13),
+          onTap: _busy
+              ? null
+              : () => setState(() => _asShopkeeper = shopkeeper),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: selected ? _gold.withValues(alpha: 0.12) : _panel,
+              borderRadius: BorderRadius.circular(13),
+              border: Border.all(
+                color: selected ? _gold : _line,
+                width: selected ? 1.4 : 1,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(icon, color: selected ? _gold : _muted, size: 22),
+                const SizedBox(height: 8),
+                Text(
+                  title,
+                  style: TextStyle(
+                    color: selected ? Colors.white : const Color(0xFFD0D0D6),
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: const TextStyle(color: _muted, fontSize: 11.5),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -599,7 +716,13 @@ class _AuthScreenState extends State<AuthScreen> {
             : Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Text(label),
+                  Flexible(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
                   const SizedBox(width: 8),
                   const Icon(Icons.arrow_forward_rounded, size: 18),
                 ],

@@ -5,7 +5,7 @@ import { z } from 'zod';
 
 import { config } from '../config.js';
 import { prisma } from '../db.js';
-import { CodePurpose } from '../generated/prisma/enums.js';
+import { CodePurpose, Role } from '../generated/prisma/enums.js';
 import { ApiError, conflict, forbidden, notFound } from '../lib/errors.js';
 import { profileJson } from '../lib/serialize.js';
 import { consumeCode, sendCode } from './codes.js';
@@ -26,6 +26,23 @@ const password = z
 const code = z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code from your email.');
 
 const credentials = z.object({ email, password });
+
+/**
+ * Who can sign themselves up: customers, and shopkeepers (stored as the
+ * `owner` role) who then add and run their own salon. Admin is never
+ * self-assigned; an existing admin grants it under Users & roles.
+ */
+const selfServiceRole = z
+  .enum(['customer', 'owner', 'shopkeeper'], {
+    message: 'Choose customer or shopkeeper.',
+  })
+  .default('customer')
+  .transform((role) => (role === 'customer' ? Role.customer : Role.owner));
+
+const registration = credentials.extend({
+  role: selfServiceRole,
+  full_name: z.string().trim().max(80).optional(),
+});
 const emailOnly = z.object({ email });
 const emailAndCode = z.object({ email, code });
 const refreshBody = z.object({ refresh_token: z.string().min(1) });
@@ -45,18 +62,24 @@ const authLimiter = rateLimit({
 
 export const authRouter = Router();
 
-/** Creates an account (or updates an unverified one) and emails a code. */
+/**
+ * Creates an account (or updates an unverified one) and emails a code. The
+ * account is a customer unless `role` is `shopkeeper` (or `owner`).
+ */
 authRouter.post('/register', authLimiter, async (req, res) => {
-  const body = credentials.parse(req.body);
+  const body = registration.parse(req.body);
   const passwordHash = await bcrypt.hash(body.password, BCRYPT_ROUNDS);
+  const fullName = body.full_name || null;
 
   const existing = await prisma.user.findUnique({ where: { email: body.email } });
   if (existing?.emailVerified) {
     throw conflict('An account with this email already exists. Log in instead.');
   }
+  // An unverified account was never used, so signing up again may change its type.
+  const data = { passwordHash, role: body.role, fullName };
   const user = existing
-    ? await prisma.user.update({ where: { id: existing.id }, data: { passwordHash } })
-    : await prisma.user.create({ data: { email: body.email, passwordHash } });
+    ? await prisma.user.update({ where: { id: existing.id }, data })
+    : await prisma.user.create({ data: { email: body.email, ...data } });
 
   await sendCode(user, CodePurpose.signup);
   res.status(202).json({ message: `A verification code was sent to ${user.email}.` });

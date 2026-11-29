@@ -1,4 +1,5 @@
 import '../core/api_client.dart';
+import '../models/admin_stats.dart';
 import '../models/profile.dart';
 import '../models/salon.dart';
 
@@ -65,6 +66,25 @@ class SalonRepository {
   Future<List<Profile>> fetchProfiles() => _guard(
     () async =>
         (await _list(_api.get('/admin/users'))).map(Profile.fromJson).toList(),
+  );
+
+  /// Admin only: deletes the account, its bookings and sessions. Salons it
+  /// owned stay, without an owner.
+  Future<void> deleteUser(String userId) =>
+      _guard(() => _api.delete('/admin/users/$userId'));
+
+  /// Admin only: headline numbers for the admin dashboard.
+  Future<AdminStats> fetchAdminStats() => _guard(
+    () async => AdminStats.fromJson(await _map(_api.get('/admin/stats'))),
+  );
+
+  /// Admin only: bookings across every salon, newest first. [status] is
+  /// `confirmed`, `pending_payment`, `cancelled` or `expired`.
+  Future<List<Booking>> fetchAllBookings({String? status}) => _guard(
+    () async =>
+        (await _list(_api.get('/admin/bookings', query: {'status': ?status})))
+            .map(Booking.fromJson)
+            .toList(),
   );
 
   Future<void> setUserRole(String userId, AppRole role) => _guard(

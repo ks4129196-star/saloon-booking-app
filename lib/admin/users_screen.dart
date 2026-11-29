@@ -5,9 +5,9 @@ import '../data/salon_repository.dart';
 import '../models/profile.dart';
 import '../salons/home_screen.dart' show RoleBadge;
 
-/// Admin-only: list every user and change their role. The database refuses
-/// the request for anyone who is not an admin, and admins cannot change
-/// their own role.
+/// Admin-only: list every user, filter by role, change roles and delete
+/// accounts. The server refuses all of it for anyone who is not an admin,
+/// and admins cannot change their own role or delete themselves.
 class UsersScreen extends StatefulWidget {
   const UsersScreen({super.key, required this.profile});
 
@@ -17,11 +17,15 @@ class UsersScreen extends StatefulWidget {
   State<UsersScreen> createState() => _UsersScreenState();
 }
 
+/// Menu value for deleting an account; the others are role names.
+const _deleteAction = 'delete';
+
 class _UsersScreenState extends State<UsersScreen> {
   final _repository = SalonRepository();
   List<Profile>? _profiles;
   String? _error;
   String _query = '';
+  AppRole? _roleFilter;
   final Set<String> _saving = {};
 
   @override
@@ -84,6 +88,50 @@ class _UsersScreenState extends State<UsersScreen> {
     }
   }
 
+  Future<void> _delete(Profile user) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Delete account?'),
+        content: Text(
+          '${user.displayName} will be signed out everywhere and their '
+          'bookings removed.'
+          '${user.isOwner ? ' Salons they own stay, without a shopkeeper, '
+                    'until you assign one.' : ''}'
+          ' This cannot be undone.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: AppColors.error,
+              foregroundColor: Colors.white,
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    setState(() => _saving.add(user.id));
+    try {
+      await _repository.deleteUser(user.id);
+      if (!mounted) return;
+      showAppMessage(context, '${user.displayName} was deleted.');
+      await _load();
+    } on RepositoryException catch (error) {
+      if (mounted) showAppMessage(context, error.message);
+    } finally {
+      if (mounted) setState(() => _saving.remove(user.id));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final profiles = _profiles;
@@ -92,9 +140,10 @@ class _UsersScreenState extends State<UsersScreen> {
         profiles
             ?.where(
               (p) =>
-                  q.isEmpty ||
-                  p.email.toLowerCase().contains(q) ||
-                  (p.fullName?.toLowerCase().contains(q) ?? false),
+                  (_roleFilter == null || p.role == _roleFilter) &&
+                  (q.isEmpty ||
+                      p.email.toLowerCase().contains(q) ||
+                      (p.fullName?.toLowerCase().contains(q) ?? false)),
             )
             .toList() ??
         [];
@@ -124,10 +173,37 @@ class _UsersScreenState extends State<UsersScreen> {
                       ),
                     ),
                   ),
+                  SizedBox(
+                    height: 42,
+                    child: ListView(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.m,
+                      ),
+                      children: [
+                        for (final role in <AppRole?>[null, ...AppRole.values])
+                          Padding(
+                            padding: const EdgeInsets.only(right: AppSpacing.s),
+                            child: ChoiceChip(
+                              label: Text(
+                                role == null
+                                    ? 'All (${profiles.length})'
+                                    : '${role.label}s '
+                                          '(${profiles.where((p) => p.role == role).length})',
+                              ),
+                              selected: _roleFilter == role,
+                              onSelected: (_) =>
+                                  setState(() => _roleFilter = role),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.s),
                   const Padding(
                     padding: EdgeInsets.symmetric(horizontal: AppSpacing.m),
                     child: Text(
-                      'Customers book. Salon owners also manage the salons '
+                      'Customers book. Shopkeepers also run the salons '
                       'they own. Admins manage everything.',
                       style: TextStyle(
                         color: AppColors.textSecondary,
@@ -197,20 +273,30 @@ class _UsersScreenState extends State<UsersScreen> {
                 ),
               )
             else
-              PopupMenuButton<AppRole>(
+              PopupMenuButton<String>(
                 tooltip: isMe
-                    ? 'You cannot change your own role'
-                    : 'Change role',
+                    ? 'You cannot change your own account here'
+                    : 'Change role or delete',
                 enabled: !isMe,
                 color: AppColors.surface,
-                onSelected: (role) => _setRole(user, role),
+                onSelected: (value) => value == _deleteAction
+                    ? _delete(user)
+                    : _setRole(user, AppRole.parse(value)),
                 itemBuilder: (_) => [
                   for (final role in AppRole.values)
                     CheckedPopupMenuItem(
-                      value: role,
+                      value: role.name,
                       checked: role == user.role,
                       child: Text(role.label),
                     ),
+                  const PopupMenuDivider(),
+                  const PopupMenuItem(
+                    value: _deleteAction,
+                    child: Text(
+                      'Delete account',
+                      style: TextStyle(color: AppColors.error),
+                    ),
+                  ),
                 ],
                 icon: Icon(
                   Icons.manage_accounts_rounded,

@@ -1,0 +1,21 @@
+# Keep the Flutter web image's build context small and free of stale,
+# host-specific files (Windows .dart_tool, old builds, the Node backend).
+.git
+.idea
+*.iml
+.dart_tool
+.flutter-plugins-dependencies
+build
+node_modules
+backend
+functions
+android
+ios
+linux
+macos
+windows
+test
+.env
+.env.*
+docker-compose.yml
+Dockerfile

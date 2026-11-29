@@ -30,6 +30,38 @@ void main() {
     expect(find.text('Email me a code instead'), findsOneWidget);
   });
 
+  testWidgets('sign-up offers customer or shopkeeper accounts', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(const MaterialApp(home: AuthScreen()));
+
+    expect(find.text('I AM A'), findsOneWidget);
+    expect(find.text('Customer'), findsOneWidget);
+    expect(find.text('Shopkeeper'), findsOneWidget);
+    // Customer is the default.
+    expect(find.text('Create shopkeeper account'), findsNothing);
+
+    await tester.tap(find.text('Shopkeeper'));
+    await tester.pumpAndSettle();
+    expect(find.text('Create shopkeeper account'), findsOneWidget);
+    expect(find.text('YOUR NAME (OWNER)'), findsOneWidget);
+
+    // A shopkeeper must give a name.
+    await tester.ensureVisible(find.text('Create shopkeeper account'));
+    await tester.tap(find.text('Create shopkeeper account'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Enter your name so customers know who runs the salon.'),
+      findsOneWidget,
+    );
+
+    // Logging in has no account type.
+    await tester.ensureVisible(find.text('Log in'));
+    await tester.tap(find.text('Log in'));
+    await tester.pumpAndSettle();
+    expect(find.text('I AM A'), findsNothing);
+  });
+
   testWidgets('starts directly on the salon browser without a login page', (
     WidgetTester tester,
   ) async {

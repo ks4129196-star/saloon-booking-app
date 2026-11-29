@@ -2,7 +2,7 @@ import request from 'supertest';
 import { describe, expect, it } from 'vitest';
 
 import { Role } from '../src/generated/prisma/enums.js';
-import { app, auth, createSalon, signUp } from './helpers.js';
+import { app, auth, createSalon, sentCodes, signUp, tomorrowAt } from './helpers.js';
 
 const newSalon = {
   name: 'New Salon',
@@ -174,5 +174,102 @@ describe('admin: users and roles', () => {
       .send({ role: 'customer' })
       .expect(403);
     expect(res.body.error).toMatch(/own role/);
+  });
+});
+
+describe('shopkeeper self sign-up', () => {
+  async function register(body: Record<string, unknown>) {
+    await request(app).post('/auth/register').send({ password: 'correct-horse-1', ...body }).expect(202);
+    const res = await request(app)
+      .post('/auth/register/verify')
+      .send({ email: body.email, code: sentCodes.get(body.email as string) })
+      .expect(200);
+    return res.body as { user: { role: string; full_name: string | null }; access_token: string };
+  }
+
+  it('signs up as a customer by default', async () => {
+    const { user } = await register({ email: 'c@example.com' });
+    expect(user.role).toBe('customer');
+  });
+
+  it('a shopkeeper signs up, then adds and manages their own salon', async () => {
+    const { user, access_token } = await register({
+      email: 'shop@example.com',
+      role: 'shopkeeper',
+      full_name: 'Ravi Kumar',
+    });
+    expect(user).toMatchObject({ role: 'owner', full_name: 'Ravi Kumar' });
+
+    const headers = { Authorization: `Bearer ${access_token}` };
+    const salon = await request(app).post('/salons').set(headers).send(newSalon).expect(201);
+    const managed = await request(app).get('/salons/managed').set(headers).expect(200);
+    expect(managed.body.map((s: { id: number }) => s.id)).toEqual([salon.body.id]);
+    // Shopkeepers are not admins.
+    await request(app).get('/admin/users').set(headers).expect(403);
+  });
+
+  it('nobody can sign themselves up as an admin', async () => {
+    await request(app)
+      .post('/auth/register')
+      .send({ email: 'x@example.com', password: 'correct-horse-1', role: 'admin' })
+      .expect(400);
+  });
+});
+
+describe('admin: full access', () => {
+  it('only admins see stats and every booking', async () => {
+    const admin = await signUp('a@example.com', Role.admin);
+    const owner = await signUp('o@example.com', Role.owner);
+    const customer = await signUp('c@example.com');
+    const salon = await createSalon(owner);
+    await request(app)
+      .post('/bookings')
+      .set(auth(customer))
+      .send({ salon_id: salon.id, slot_start: tomorrowAt(10), service_ids: [salon.services[0]!.id] })
+      .expect(201);
+
+    for (const user of [owner, customer]) {
+      await request(app).get('/admin/stats').set(auth(user)).expect(403);
+      await request(app).get('/admin/bookings').set(auth(user)).expect(403);
+    }
+
+    const stats = await request(app).get('/admin/stats').set(auth(admin)).expect(200);
+    expect(stats.body.users).toEqual({ customer: 1, owner: 1, admin: 1, total: 3 });
+    expect(stats.body.salons).toEqual({ total: 1, without_owner: 0 });
+    expect(stats.body.bookings.confirmed).toBe(1);
+
+    const all = await request(app).get('/admin/bookings').set(auth(admin)).expect(200);
+    expect(all.body).toHaveLength(1);
+    expect(all.body[0].salons.name).toBe('Test Salon');
+
+    // Admins can cancel any booking.
+    await request(app).post(`/bookings/${all.body[0].id}/cancel`).set(auth(admin)).expect(200);
+    const cancelled = await request(app).get('/admin/bookings').query({ status: 'cancelled' }).set(auth(admin)).expect(200);
+    expect(cancelled.body).toHaveLength(1);
+  });
+
+  it('admins filter users by role', async () => {
+    const admin = await signUp('a@example.com', Role.admin);
+    await signUp('o@example.com', Role.owner);
+    await signUp('c@example.com');
+    const owners = await request(app).get('/admin/users').query({ role: 'owner' }).set(auth(admin)).expect(200);
+    expect(owners.body.map((u: { email: string }) => u.email)).toEqual(['o@example.com']);
+  });
+
+  it("admins delete users but not themselves; a deleted owner's salon stays", async () => {
+    const admin = await signUp('a@example.com', Role.admin);
+    const owner = await signUp('o@example.com', Role.owner);
+    const customer = await signUp('c@example.com');
+    const salon = await createSalon(owner);
+
+    await request(app).delete(`/admin/users/${owner.id}`).set(auth(customer)).expect(403);
+    await request(app).delete(`/admin/users/${admin.id}`).set(auth(admin)).expect(403);
+    await request(app).delete(`/admin/users/${owner.id}`).set(auth(admin)).expect(204);
+    await request(app).delete(`/admin/users/${owner.id}`).set(auth(admin)).expect(404);
+
+    // Their token no longer works, and their salon is left for an admin to reassign.
+    await request(app).get('/me').set(auth(owner)).expect(401);
+    const res = await request(app).get(`/salons/${salon.id}`).expect(200);
+    expect(res.body.owner_id).toBeNull();
   });
 });

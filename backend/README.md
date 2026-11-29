@@ -124,7 +124,7 @@ All routes except `/auth/*`, `/health` and the Razorpay webhook need
 
 | Method & path | Who | What |
 | --- | --- | --- |
-| `POST /auth/register` | anyone | Create account, email a sign-up code |
+| `POST /auth/register` | anyone | Create account (`role`: `customer` default, or `shopkeeper`; never admin), email a sign-up code |
 | `POST /auth/register/resend` | anyone | New sign-up code (60 s cooldown) |
 | `POST /auth/register/verify` | anyone | Check sign-up code, sign in |
 | `POST /auth/login` | anyone | Sign in with password |
@@ -151,7 +151,9 @@ All routes except `/auth/*`, `/health` and the Razorpay webhook need
 | `GET /salons/:id/bookings` | owner (own), admin | A salon's bookings |
 | `POST /payments/verify` | signed in | Confirm a Razorpay Checkout payment |
 | `POST /payments/webhook` | Razorpay | Payment captured |
-| `GET /admin/users` · `PATCH /admin/users/:id/role` | admin | Users and roles |
+| `GET /admin/users?role=&q=` · `PATCH /admin/users/:id/role` · `DELETE /admin/users/:id` | admin | Users and roles (not your own) |
+| `GET /admin/stats` | admin | Dashboard numbers: users per role, salons, bookings, online revenue |
+| `GET /admin/bookings?status=&salon_id=` | admin | Bookings across every salon |
 | `POST /assistant/chat` | signed in | Ask Claude |
 
 **Socket.IO events** (connect with `auth: { token: <access token> }`):

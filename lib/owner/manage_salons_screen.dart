@@ -7,7 +7,7 @@ import '../models/salon.dart';
 import 'salon_editor_screen.dart';
 import 'staff_dashboard_screen.dart';
 
-/// Owners see the salons they own; admins see every salon.
+/// Shopkeepers see the salons they own; admins see every salon.
 class ManageSalonsScreen extends StatefulWidget {
   const ManageSalonsScreen({super.key, required this.profile});
 
@@ -107,8 +107,9 @@ class _ManageSalonsScreenState extends State<ManageSalonsScreen> {
                         child: Text(
                           widget.profile.isAdmin
                               ? 'No salons yet. Add the first one.'
-                              : 'You do not own any salons yet. Add yours, '
-                                    'or ask an admin to assign one to you.',
+                              : 'You have not added a salon yet. Tap "Add '
+                                    'salon" to list yours, then add services '
+                                    'and chairs so customers can book.',
                           textAlign: TextAlign.center,
                           style: const TextStyle(
                             color: AppColors.textSecondary,
@@ -134,7 +135,7 @@ class _ManageSalonsScreenState extends State<ManageSalonsScreen> {
                               '${s.type} • ${s.services.length} services • '
                               '${s.isOpen(now) ? 'open, ${s.queue} waiting' : 'closed'}'
                               '${s.chairs.isEmpty ? '' : ' • ${s.freeChairs}/${s.chairs.length} chairs free'}'
-                              '${widget.profile.isAdmin && s.ownerId == null ? ' • no owner' : ''}',
+                              '${widget.profile.isAdmin && s.ownerId == null ? ' • no shopkeeper' : ''}',
                               style: const TextStyle(
                                 color: AppColors.textSecondary,
                               ),

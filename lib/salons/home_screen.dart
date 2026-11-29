@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 
+import '../admin/admin_dashboard_screen.dart';
 import '../admin/users_screen.dart';
 import '../auth/session_gate.dart';
 import '../bookings/my_bookings_screen.dart';
@@ -20,7 +21,15 @@ import 'salon_detail_page.dart';
 
 enum SortBy { nearest, leastWait }
 
-enum _MenuAction { signIn, bookings, dashboard, manageSalons, users, logout }
+enum _MenuAction {
+  signIn,
+  bookings,
+  dashboard,
+  manageSalons,
+  admin,
+  users,
+  logout,
+}
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
@@ -224,6 +233,8 @@ class _HomeScreenState extends State<HomeScreen> {
         openStaffDashboard(context, widget.profile);
       case _MenuAction.manageSalons:
         _push(ManageSalonsScreen(profile: widget.profile));
+      case _MenuAction.admin:
+        _push(AdminDashboardScreen(profile: widget.profile));
       case _MenuAction.users:
         _push(UsersScreen(profile: widget.profile));
       case _MenuAction.logout:
@@ -285,6 +296,19 @@ class _HomeScreenState extends State<HomeScreen> {
             child: Text(
               _locationNote,
               style: const TextStyle(color: AppColors.warning, fontSize: 12.5),
+            ),
+          ),
+        if (widget.profile.isShopkeeper &&
+            !_salons.any((s) => s.ownerId == widget.profile.id))
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.m,
+              AppSpacing.s,
+              AppSpacing.m,
+              0,
+            ),
+            child: _SetUpSalonCard(
+              onTap: () => _push(ManageSalonsScreen(profile: widget.profile)),
             ),
           ),
         if (_myToken != null)
@@ -513,6 +537,14 @@ class _AccountMenu extends StatelessWidget {
           ),
         if (!profile.isGuest && profile.isAdmin)
           const PopupMenuItem(
+            value: _MenuAction.admin,
+            child: ListTile(
+              leading: Icon(Icons.insights_rounded, color: AppColors.gold),
+              title: Text('Admin dashboard'),
+            ),
+          ),
+        if (!profile.isGuest && profile.isAdmin)
+          const PopupMenuItem(
             value: _MenuAction.users,
             child: ListTile(
               leading: Icon(Icons.admin_panel_settings_rounded),
@@ -546,6 +578,32 @@ class _AccountMenu extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Shown to a shopkeeper who has not added a salon yet.
+class _SetUpSalonCard extends StatelessWidget {
+  const _SetUpSalonCard({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    color: AppColors.gold.withValues(alpha: 0.12),
+    child: ListTile(
+      onTap: onTap,
+      leading: const Icon(Icons.add_business_rounded, color: AppColors.gold),
+      title: const Text(
+        'Set up your salon',
+        style: TextStyle(fontWeight: FontWeight.w700),
+      ),
+      subtitle: const Text(
+        'Add your salon, services and chairs so customers can find and '
+        'book you.',
+        style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
+      ),
+      trailing: const Icon(Icons.chevron_right_rounded, color: AppColors.gold),
+    ),
+  );
 }
 
 class RoleBadge extends StatelessWidget {

@@ -1,4 +1,5 @@
-/// Roles used by the local demo app to decide what to show.
+/// Account roles, as the API names them. `owner` is the shopkeeper: someone
+/// who signed up to run their own salon.
 enum AppRole {
   customer,
   owner,
@@ -11,7 +12,7 @@ enum AppRole {
 
   String get label => switch (this) {
     AppRole.customer => 'Customer',
-    AppRole.owner => 'Salon owner',
+    AppRole.owner => 'Shopkeeper',
     AppRole.admin => 'Admin',
   };
 }
@@ -31,6 +32,9 @@ class Profile {
 
   bool get isAdmin => role == AppRole.admin;
   bool get isOwner => role == AppRole.owner;
+
+  /// Same as [isOwner]: shopkeepers run the salons they own.
+  bool get isShopkeeper => isOwner;
   bool get isGuest => id == 'guest';
 
   /// Owners manage their own salons; admins manage every salon.

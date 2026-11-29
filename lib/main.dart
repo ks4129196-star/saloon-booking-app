@@ -4,11 +4,13 @@
 //   lib/auth/       sign-up, login, session gate (stay signed in, logout)
 //   lib/salons/     salon list and detail / booking
 //   lib/bookings/   the signed-in user's bookings
-//   lib/owner/      salon owners and admins manage salons, services, bookings
-//   lib/admin/      admins assign roles
+//   lib/owner/      shopkeepers and admins manage salons, services, bookings
+//   lib/admin/      admin dashboard, all bookings, users & roles
 //   lib/data/       local in-memory data
 //
-// Roles (customer / owner / admin) are kept locally for this demo app.
+// Roles: customer, shopkeeper (`owner` in the API) and admin. People pick
+// customer or shopkeeper when they sign up; admins are made by other admins.
+// The server checks the role on every request.
 // =============================================================================
 
 import 'package:flutter/material.dart';

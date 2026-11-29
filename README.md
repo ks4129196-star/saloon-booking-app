@@ -43,9 +43,12 @@ Run the app's tests with `flutter test`, and the server's with `npm test` in
   code is entered. **Log in** with an emailed code (default) or a password.
   The app stays signed in between launches (the refresh token is kept in the
   device's secure storage).
-- **Roles:** every account starts as a customer. Owners create and manage
-  their own salons (details, services, live queue, bookings). Admins manage
-  everything and assign roles under **Users & roles**.
+- **Roles:** on sign-up, people choose **Customer** or **Shopkeeper**.
+  Shopkeepers (the `owner` role in the API) add and run their own salons
+  (details, services, chairs, live queue, bookings). **Admins** have full
+  access: the Admin dashboard (stats), every salon and booking, and
+  **Users & roles** (change roles, delete accounts). Nobody can sign up as an
+  admin; make the first one with `npm run make-admin -- you@example.com`.
 - **Booking:** the server works out the price, checks opening hours and
   makes sure a slot is booked only once.
 - **Paying online** (Android and iOS): the slot is held for 15 minutes while

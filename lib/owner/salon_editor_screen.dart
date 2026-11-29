@@ -412,15 +412,15 @@ class _DetailsTabState extends State<_DetailsTab>
             DropdownButtonFormField<String?>(
               initialValue: _ownerId,
               decoration: const InputDecoration(
-                labelText: 'Owner',
+                labelText: 'Shopkeeper',
                 helperText:
-                    'Only users with the Salon owner role are listed. '
+                    'Only users with the Shopkeeper role are listed. '
                     'Assign roles under Users & roles.',
               ),
               items: [
                 const DropdownMenuItem<String?>(
                   value: null,
-                  child: Text('No owner (admins only)'),
+                  child: Text('No shopkeeper (admins only)'),
                 ),
                 for (final p in _owners ?? const <Profile>[])
                   DropdownMenuItem<String?>(

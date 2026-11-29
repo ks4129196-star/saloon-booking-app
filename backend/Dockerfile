@@ -15,8 +15,9 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY package.json package-lock.json ./
+# Install dependencies first so this layer is cached until package files change.
 # Dev dependencies are kept: the Prisma CLI runs migrations at start.
+COPY package.json package-lock.json ./
 RUN npm ci --include=dev --no-audit --no-fund
 
 COPY prisma.config.ts tsconfig.json ./
