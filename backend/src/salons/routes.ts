@@ -10,11 +10,12 @@ import {
   requireRole,
 } from '../auth/rbac.js';
 import { prisma } from '../db.js';
-import { ChairStatus, Role } from '../generated/prisma/enums.js';
+import { ChairStatus, OfferKind, Role, SalonCategory } from '../generated/prisma/enums.js';
 import { activeBookingWhere, availableSlots, bookingsOutsideHours } from '../bookings/service.js';
 import { loadLive, loadLiveOne, type SalonWithDetails } from '../queue/live.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
-import { chairJson, serviceJson, salonJson, staffMemberJson } from '../lib/serialize.js';
+import { chairJson, offerJson, serviceJson, salonJson, staffMemberJson } from '../lib/serialize.js';
+import { AMENITIES, quote } from './catalog.js';
 import { isValidTimeZone, SLOT_MINUTES } from '../lib/time.js';
 import { emitSalonChanged, emitSalonDeleted } from '../realtime.js';
 
@@ -32,6 +33,13 @@ const salonFields = z
     close_min: z.number().int().min(1).max(1440),
     staff: z.number().int().min(1).max(100).default(1),
     highlights: z.array(z.string().trim().min(1).max(40)).max(12).default([]),
+    // Optional so older app versions that don't send them leave them as is.
+    category: z.enum(SalonCategory).optional(),
+    amenities: z.array(z.enum(AMENITIES)).max(AMENITIES.length).optional(),
+    images: z
+      .array(z.url({ protocol: /^https$/, error: 'Photo links must start with https://' }).max(500))
+      .max(10, 'Add at most 10 photos.')
+      .optional(),
   })
   .refine((salon) => salon.close_min > salon.open_min, {
     message: 'Closing time must be after opening time.',
@@ -54,7 +62,10 @@ const idParam = (value: unknown) => {
 const salonDetails = {
   services: { orderBy: { id: 'asc' as const } },
   chairs: { orderBy: { id: 'asc' as const } },
+  offers: { orderBy: { id: 'asc' as const } },
 };
+
+const dedupe = <T>(values: T[] | undefined) => (values === undefined ? undefined : [...new Set(values)]);
 
 const MAX_CHAIRS = 50;
 
@@ -178,6 +189,9 @@ salonsRouter.post('/', requireAuth, requireRole(Role.owner, Role.admin), async (
       closeMin: body.close_min,
       staff: body.staff,
       highlights: body.highlights,
+      category: body.category,
+      amenities: dedupe(body.amenities),
+      images: dedupe(body.images),
       // One chair per stylist to start with; owners rename or add more.
       chairs: {
         create: Array.from({ length: Math.min(body.staff, MAX_CHAIRS) }, (_, i) => ({
@@ -228,6 +242,9 @@ salonsRouter.patch('/:id', requireAuth, async (req, res) => {
       closeMin: body.close_min,
       staff: body.staff,
       highlights: body.highlights,
+      category: body.category,
+      amenities: dedupe(body.amenities),
+      images: dedupe(body.images),
     },
   });
   res.json(await broadcastSalon(existing.id));
@@ -239,6 +256,126 @@ salonsRouter.delete('/:id', requireAuth, async (req, res) => {
   await prisma.salon.delete({ where: { id: existing.id } });
   await demoteStaffWithoutSalons(staff.map((s) => s.userId));
   emitSalonDeleted(existing.id);
+  res.status(204).end();
+});
+
+// --------------------------------- Pricing ------------------------------------
+
+const quoteQuery = z.object({
+  service_ids: z
+    .string()
+    .regex(/^\d+(,\d+)*$/, 'Send service ids like 1,2,3.')
+    .transform((v) => [...new Set(v.split(',').map(Number))])
+    .refine((ids) => ids.length <= 20, 'Too many services.'),
+});
+
+/**
+ * What [service_ids] cost at this salon now, with the best offer applied:
+ * the same sum a booking made now will charge.
+ */
+salonsRouter.get('/:id/quote', async (req, res) => {
+  const id = idParam(req.params.id);
+  const { service_ids } = quoteQuery.parse(req.query);
+  const [services, offers] = await Promise.all([
+    prisma.service.findMany({ where: { salonId: id, id: { in: service_ids } } }),
+    prisma.offer.findMany({ where: { salonId: id, active: true } }),
+  ]);
+  if (services.length !== service_ids.length) {
+    throw badRequest('One of the selected services is no longer offered.');
+  }
+  const q = quote(services, offers);
+  res.json({
+    subtotal: q.subtotal,
+    discount: q.discount,
+    total: q.total,
+    offer: q.offer ? offerJson(q.offer) : null,
+  });
+});
+
+// --------------------------------- Offers -------------------------------------
+
+const offerFields = z
+  .object({
+    title: z.string().trim().min(2).max(60),
+    kind: z.enum(OfferKind),
+    value: z.number().int().min(1).max(100_000),
+    service_id: z.number().int().positive().nullable().default(null),
+    min_total: z.number().int().min(0).max(1_000_000).default(0),
+    starts_at: z.iso.datetime({ offset: true }).nullable().default(null),
+    ends_at: z.iso.datetime({ offset: true }).nullable().default(null),
+    active: z.boolean().default(true),
+  })
+  .refine((o) => o.kind !== OfferKind.percent || o.value <= 90, {
+    message: 'A percentage offer can be at most 90% off.',
+    path: ['value'],
+  })
+  .refine((o) => !o.starts_at || !o.ends_at || new Date(o.ends_at) > new Date(o.starts_at), {
+    message: 'The offer must end after it starts.',
+    path: ['ends_at'],
+  });
+
+async function offerData(salonId: number, body: z.infer<typeof offerFields>) {
+  if (body.service_id !== null) {
+    const service = await prisma.service.findUnique({ where: { id: body.service_id } });
+    if (!service || service.salonId !== salonId) throw badRequest('That service is not at this salon.');
+  }
+  return {
+    title: body.title,
+    kind: body.kind,
+    value: body.value,
+    serviceId: body.service_id,
+    minTotal: body.min_total,
+    startsAt: body.starts_at ? new Date(body.starts_at) : null,
+    endsAt: body.ends_at ? new Date(body.ends_at) : null,
+    active: body.active,
+  };
+}
+
+const MAX_OFFERS = 20;
+
+/** Every offer of a salon, including paused and expired ones, for its owner. */
+salonsRouter.get('/:id/offers', requireAuth, async (req, res) => {
+  const salon = await loadManagedSalon(req, idParam(req.params.id));
+  const offers = await prisma.offer.findMany({ where: { salonId: salon.id }, orderBy: { id: 'asc' } });
+  res.json(offers.map(offerJson));
+});
+
+salonsRouter.post('/:id/offers', requireAuth, async (req, res) => {
+  const salon = await loadManagedSalon(req, idParam(req.params.id));
+  const body = offerFields.parse(req.body);
+  if ((await prisma.offer.count({ where: { salonId: salon.id } })) >= MAX_OFFERS) {
+    throw badRequest(`A salon can have up to ${MAX_OFFERS} offers. Delete an old one first.`);
+  }
+  const offer = await prisma.offer.create({ data: { salonId: salon.id, ...(await offerData(salon.id, body)) } });
+  await broadcastSalon(salon.id);
+  res.status(201).json(offerJson(offer));
+});
+
+export const offersRouter = Router();
+offersRouter.use(requireAuth);
+
+async function loadManagedOffer(req: Express.Request, id: number) {
+  const offer = await prisma.offer.findUnique({ where: { id }, include: { salon: true } });
+  if (!offer) throw notFound('This offer no longer exists.');
+  if (!canManageSalon(currentUser(req), offer.salon)) throw forbidden();
+  return offer;
+}
+
+offersRouter.patch('/:id', async (req, res) => {
+  const existing = await loadManagedOffer(req, idParam(req.params.id));
+  const body = offerFields.parse(req.body);
+  const offer = await prisma.offer.update({
+    where: { id: existing.id },
+    data: await offerData(existing.salonId, body),
+  });
+  await broadcastSalon(existing.salonId);
+  res.json(offerJson(offer));
+});
+
+offersRouter.delete('/:id', async (req, res) => {
+  const existing = await loadManagedOffer(req, idParam(req.params.id));
+  await prisma.offer.delete({ where: { id: existing.id } });
+  await broadcastSalon(existing.salonId);
   res.status(204).end();
 });
 

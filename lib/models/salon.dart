@@ -99,6 +99,122 @@ class Slot {
   final bool taken;
 }
 
+/// Who a salon serves.
+enum SalonCategory {
+  male('male', 'Male', 'Men only'),
+  female('female', 'Female', 'Women only'),
+  unisex('unisex', 'Unisex', 'Everyone');
+
+  const SalonCategory(this.wire, this.label, this.description);
+
+  final String wire;
+  final String label;
+  final String description;
+
+  static SalonCategory fromWire(String? value) => SalonCategory.values
+      .firstWhere((c) => c.wire == value, orElse: () => SalonCategory.unisex);
+}
+
+/// Facilities an owner can tick (the server only accepts these keys).
+enum Amenity {
+  ac('ac', 'AC shop'),
+  parking('parking', 'Parking'),
+  homeService('home_service', 'Home service'),
+  walkIn('walk_in', 'Walk-ins welcome'),
+  wifi('wifi', 'Wi-Fi'),
+  cardUpi('card_upi', 'Card / UPI');
+
+  const Amenity(this.wire, this.label);
+
+  final String wire;
+  final String label;
+
+  static Amenity? fromWire(String value) =>
+      Amenity.values.where((a) => a.wire == value).firstOrNull;
+}
+
+enum OfferKind { percent, flat }
+
+/// A discount set by the owner. The server applies the best one when a
+/// booking is made; the app only shows them.
+class Offer {
+  const Offer({
+    required this.id,
+    required this.salonId,
+    required this.title,
+    required this.kind,
+    required this.value,
+    this.serviceId,
+    this.minTotal = 0,
+    this.startsAt,
+    this.endsAt,
+    this.active = true,
+  });
+
+  final int id;
+  final int salonId;
+  final String title;
+  final OfferKind kind;
+  final int value;
+
+  /// Only this service is discounted; null = the whole bill.
+  final int? serviceId;
+  final int minTotal;
+  final DateTime? startsAt;
+  final DateTime? endsAt;
+  final bool active;
+
+  /// "20% off" / "₹50 off".
+  String get headline =>
+      kind == OfferKind.percent ? '$value% off' : '₹$value off';
+
+  bool isLive(DateTime now) =>
+      active &&
+      (startsAt == null || !startsAt!.isAfter(now)) &&
+      (endsAt == null || endsAt!.isAfter(now));
+
+  factory Offer.fromJson(Map<String, dynamic> json) => Offer(
+    id: (json['id'] as num).toInt(),
+    salonId: (json['salon_id'] as num).toInt(),
+    title: json['title'] as String,
+    kind: json['kind'] == 'flat' ? OfferKind.flat : OfferKind.percent,
+    value: (json['value'] as num).toInt(),
+    serviceId: (json['service_id'] as num?)?.toInt(),
+    minTotal: (json['min_total'] as num?)?.toInt() ?? 0,
+    startsAt: json['starts_at'] == null
+        ? null
+        : DateTime.parse(json['starts_at'] as String).toLocal(),
+    endsAt: json['ends_at'] == null
+        ? null
+        : DateTime.parse(json['ends_at'] as String).toLocal(),
+    active: json['active'] != false,
+  );
+}
+
+/// What a set of services costs at a salon right now, from the server.
+class PriceQuote {
+  const PriceQuote({
+    required this.subtotal,
+    required this.discount,
+    required this.total,
+    this.offer,
+  });
+
+  final int subtotal;
+  final int discount;
+  final int total;
+  final Offer? offer;
+
+  factory PriceQuote.fromJson(Map<String, dynamic> json) => PriceQuote(
+    subtotal: (json['subtotal'] as num).toInt(),
+    discount: (json['discount'] as num).toInt(),
+    total: (json['total'] as num).toInt(),
+    offer: json['offer'] == null
+        ? null
+        : Offer.fromJson(json['offer'] as Map<String, dynamic>),
+  );
+}
+
 class Salon {
   Salon({
     required this.id,
@@ -122,6 +238,10 @@ class Salon {
     required this.highlights,
     required this.services,
     this.chairs = const [],
+    this.category = SalonCategory.unisex,
+    this.amenities = const {},
+    this.images = const [],
+    this.offers = const [],
   });
 
   final int id;
@@ -152,6 +272,14 @@ class Salon {
   final List<String> highlights;
   final List<Service> services;
   final List<Chair> chairs;
+  final SalonCategory category;
+  final Set<Amenity> amenities;
+
+  /// Photo URLs; the first is the cover. Empty: show a placeholder.
+  final List<String> images;
+
+  /// Offers running now (the server leaves out paused and expired ones).
+  final List<Offer> offers;
 
   /// Metres from the user; filled in by the home screen.
   double distance = 0;
@@ -192,6 +320,17 @@ class Salon {
               .map((e) => Chair.fromJson(e as Map<String, dynamic>))
               .toList()
             ..sort((a, b) => a.id.compareTo(b.id)),
+      category: SalonCategory.fromWire(json['category'] as String?),
+      amenities: ((json['amenities'] as List?) ?? const [])
+          .map((e) => Amenity.fromWire(e.toString()))
+          .whereType<Amenity>()
+          .toSet(),
+      images: ((json['images'] as List?) ?? const [])
+          .map((e) => e.toString())
+          .toList(),
+      offers: ((json['offers'] as List?) ?? const [])
+          .map((e) => Offer.fromJson(e as Map<String, dynamic>))
+          .toList(),
     );
   }
 
@@ -266,6 +405,11 @@ class Booking {
     required this.total,
     required this.minutes,
     required this.status,
+    this.subtotal,
+    this.discount = 0,
+    this.offerTitle = '',
+    this.paymentMethod = 'salon',
+    this.createdAt,
     this.paymentStatus = 'unpaid',
     this.chairId,
     this.chairName,
@@ -289,6 +433,15 @@ class Booking {
   final List<BookedService> services;
   final int total;
   final int minutes;
+
+  /// Before [discount]; null on bookings from an older server.
+  final int? subtotal;
+  final int discount;
+  final String offerTitle;
+
+  /// `salon` or `online`.
+  final String paymentMethod;
+  final DateTime? createdAt;
 
   /// `confirmed`, `pending_payment`, `cancelled` or `expired`.
   final String status;
@@ -332,6 +485,13 @@ class Booking {
       minutes: (json['minutes'] as num).toInt(),
       status: (json['status'] as String?) ?? 'confirmed',
       paymentStatus: (json['payment_status'] as String?) ?? 'unpaid',
+      paymentMethod: (json['payment_method'] as String?) ?? 'salon',
+      subtotal: (json['subtotal'] as num?)?.toInt(),
+      discount: (json['discount'] as num?)?.toInt() ?? 0,
+      offerTitle: (json['offer_title'] as String?) ?? '',
+      createdAt: json['created_at'] == null
+          ? null
+          : DateTime.parse(json['created_at'] as String).toLocal(),
       chairId: (json['chair_id'] as num?)?.toInt(),
       chairName: json['chair_name'] as String?,
       customerName: (json['customer_name'] as String?) ?? '',
@@ -373,6 +533,9 @@ class SalonDraft {
     required this.closeMin,
     required this.staff,
     required this.highlights,
+    this.category = SalonCategory.unisex,
+    this.amenities = const {},
+    this.images = const [],
   });
 
   String? ownerId;
@@ -386,6 +549,9 @@ class SalonDraft {
   int closeMin;
   int staff;
   List<String> highlights;
+  SalonCategory category;
+  Set<Amenity> amenities;
+  List<String> images;
 
   Map<String, dynamic> toJson() => {
     'owner_id': ownerId,
@@ -399,6 +565,9 @@ class SalonDraft {
     'close_min': closeMin,
     'staff': staff,
     'highlights': highlights,
+    'category': category.wire,
+    'amenities': [for (final a in amenities) a.wire],
+    'images': images,
   };
 }
 

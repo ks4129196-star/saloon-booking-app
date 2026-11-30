@@ -102,7 +102,7 @@ class _SalonEditorScreenState extends State<SalonEditorScreen> {
     }
 
     return DefaultTabController(
-      length: 5,
+      length: 6,
       child: Scaffold(
         appBar: AppBar(
           title: Text(salon.name),
@@ -131,6 +131,7 @@ class _SalonEditorScreenState extends State<SalonEditorScreen> {
               Tab(text: 'Details'),
               Tab(text: 'Chairs'),
               Tab(text: 'Services'),
+              Tab(text: 'Offers'),
               Tab(text: 'Bookings'),
               Tab(text: 'Staff'),
             ],
@@ -148,6 +149,7 @@ class _SalonEditorScreenState extends State<SalonEditorScreen> {
               ),
               _ChairsTab(salon: salon, onChanged: _reload),
               _ServicesTab(salon: salon, onChanged: _reload),
+              _OffersTab(salon: salon, onChanged: _reload),
               _BookingsTab(salon: salon),
               _StaffTab(salon: salon),
             ],
@@ -197,6 +199,11 @@ class _DetailsTabState extends State<_DetailsTab>
   late final _highlights = TextEditingController(
     text: widget.salon?.highlights.join(', '),
   );
+  late final _images = TextEditingController(
+    text: widget.salon?.images.join('\n'),
+  );
+  late SalonCategory _category = widget.salon?.category ?? SalonCategory.unisex;
+  late final Set<Amenity> _amenities = {...?widget.salon?.amenities};
   late int _openMin = widget.salon?.openMin ?? 10 * 60;
   late int _closeMin = widget.salon?.closeMin ?? 20 * 60;
   late String? _ownerId = widget.salon == null
@@ -229,6 +236,7 @@ class _DetailsTabState extends State<_DetailsTab>
       _lon,
       _staff,
       _highlights,
+      _images,
     ]) {
       c.dispose();
     }
@@ -297,6 +305,12 @@ class _DetailsTabState extends State<_DetailsTab>
     });
   }
 
+  List<String> get _imageLinks => _images.text
+      .split(RegExp(r'[\s,]+'))
+      .map((e) => e.trim())
+      .where((e) => e.isNotEmpty)
+      .toList();
+
   Future<void> _save() async {
     if (!_formKey.currentState!.validate()) return;
     if (_closeMin - _openMin < slotMinutes) {
@@ -319,6 +333,9 @@ class _DetailsTabState extends State<_DetailsTab>
           .map((e) => e.trim())
           .where((e) => e.isNotEmpty)
           .toList(),
+      category: _category,
+      amenities: _amenities,
+      images: _imageLinks,
     );
 
     setState(() => _saving = true);
@@ -490,6 +507,60 @@ class _DetailsTabState extends State<_DetailsTab>
             validator: (v) {
               final n = int.tryParse(v?.trim() ?? '');
               return n == null || n < 1 || n > 100 ? 'Enter 1 to 100.' : null;
+            },
+          ),
+          const SizedBox(height: AppSpacing.m),
+          Text('Who do you serve?', style: AppText.eyebrow),
+          const SizedBox(height: AppSpacing.s),
+          SegmentedButton<SalonCategory>(
+            segments: [
+              for (final c in SalonCategory.values)
+                ButtonSegment(value: c, label: Text(c.label)),
+            ],
+            selected: {_category},
+            onSelectionChanged: (v) => setState(() => _category = v.first),
+          ),
+          const SizedBox(height: AppSpacing.m),
+          Text('Facilities', style: AppText.eyebrow),
+          const SizedBox(height: AppSpacing.s),
+          Wrap(
+            spacing: AppSpacing.s,
+            runSpacing: AppSpacing.s,
+            children: [
+              for (final a in Amenity.values)
+                FilterChip(
+                  label: Text(a.label),
+                  selected: _amenities.contains(a),
+                  onSelected: (on) => setState(
+                    () => on ? _amenities.add(a) : _amenities.remove(a),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.m),
+          TextFormField(
+            controller: _images,
+            minLines: 2,
+            maxLines: 5,
+            keyboardType: TextInputType.url,
+            decoration: const InputDecoration(
+              labelText: 'Photo links',
+              hintText: 'https://…/front.jpg',
+              helperText:
+                  'One https:// image link per line (up to 10). '
+                  'The first is the cover photo.',
+              helperMaxLines: 2,
+            ),
+            validator: (_) {
+              final links = _imageLinks;
+              if (links.length > 10) return 'Add at most 10 photos.';
+              final bad = links.where((l) {
+                final uri = Uri.tryParse(l);
+                return uri == null || uri.scheme != 'https' || uri.host.isEmpty;
+              });
+              return bad.isEmpty
+                  ? null
+                  : 'Each link must start with https:// (${bad.first}).';
             },
           ),
           const SizedBox(height: AppSpacing.m),
@@ -1189,6 +1260,392 @@ class _ServiceDialogState extends State<_ServiceDialog> {
                     ),
                   ),
                 ],
+              ),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: _saving ? null : _save,
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}
+
+// --------------------------------- Offers ------------------------------------
+
+class _OffersTab extends StatefulWidget {
+  const _OffersTab({required this.salon, required this.onChanged});
+
+  final Salon salon;
+  final Future<void> Function() onChanged;
+
+  @override
+  State<_OffersTab> createState() => _OffersTabState();
+}
+
+class _OffersTabState extends State<_OffersTab> {
+  final _repository = SalonRepository();
+  List<Offer>? _offers;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final offers = await _repository.fetchOffers(widget.salon.id);
+      if (!mounted) return;
+      setState(() {
+        _offers = offers;
+        _error = null;
+      });
+    } on RepositoryException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    }
+  }
+
+  Future<void> _edit([Offer? offer]) async {
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (_) => _OfferDialog(salon: widget.salon, offer: offer),
+    );
+    if (saved == true) {
+      await _load();
+      await widget.onChanged();
+    }
+  }
+
+  Future<void> _delete(Offer offer) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: const Text('Delete offer?'),
+        content: Text(
+          '“${offer.title}” will stop applying to new bookings. '
+          'Existing bookings keep their price.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Delete'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await _repository.deleteOffer(offer.id);
+      await _load();
+      await widget.onChanged();
+    } on RepositoryException catch (error) {
+      if (mounted) showAppMessage(context, error.message);
+    }
+  }
+
+  String _describe(Offer o) {
+    final now = DateTime.now();
+    final parts = <String>[
+      o.serviceId == null
+          ? 'Whole bill'
+          : 'On ${widget.salon.services.where((s) => s.id == o.serviceId).firstOrNull?.name ?? 'a service'}',
+      if (o.minTotal > 0) 'min ₹${o.minTotal}',
+      if (o.endsAt != null) 'until ${fmtDate(o.endsAt!)}',
+      if (!o.active)
+        'Paused'
+      else if (o.endsAt != null && !o.endsAt!.isAfter(now))
+        'Ended'
+      else if (o.startsAt != null && o.startsAt!.isAfter(now))
+        'Starts ${fmtDate(o.startsAt!)}',
+    ];
+    return parts.join(' • ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final offers = _offers;
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: AppColors.gold,
+        foregroundColor: AppColors.onGold,
+        onPressed: () => _edit(),
+        icon: const Icon(Icons.local_offer_outlined),
+        label: const Text('Add offer'),
+      ),
+      body: offers == null
+          ? Center(
+              child: _error == null
+                  ? const CircularProgressIndicator(color: AppColors.gold)
+                  : Text(_error!, style: AppText.muted),
+            )
+          : RefreshIndicator(
+              onRefresh: _load,
+              child: offers.isEmpty
+                  ? ListView(
+                      children: const [
+                        SizedBox(height: 120),
+                        Center(
+                          child: Padding(
+                            padding: EdgeInsets.all(AppSpacing.l),
+                            child: Text(
+                              'No offers yet. Customers see live offers on '
+                              'your salon, and the best one is taken off '
+                              'their bill automatically.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: AppColors.textSecondary),
+                            ),
+                          ),
+                        ),
+                      ],
+                    )
+                  : ListView.separated(
+                      padding: const EdgeInsets.fromLTRB(
+                        AppSpacing.m,
+                        AppSpacing.m,
+                        AppSpacing.m,
+                        96,
+                      ),
+                      itemCount: offers.length,
+                      separatorBuilder: (_, _) =>
+                          const SizedBox(height: AppSpacing.s),
+                      itemBuilder: (_, i) {
+                        final o = offers[i];
+                        final live = o.isLive(DateTime.now());
+                        return Card(
+                          child: ListTile(
+                            leading: Icon(
+                              Icons.local_offer_rounded,
+                              color: live
+                                  ? AppColors.success
+                                  : AppColors.textSecondary,
+                            ),
+                            title: Text('${o.title} · ${o.headline}'),
+                            subtitle: Text(
+                              _describe(o),
+                              style: const TextStyle(
+                                color: AppColors.textSecondary,
+                              ),
+                            ),
+                            onTap: () => _edit(o),
+                            trailing: IconButton(
+                              tooltip: 'Delete ${o.title}',
+                              icon: const Icon(
+                                Icons.delete_outline,
+                                color: AppColors.textSecondary,
+                              ),
+                              onPressed: () => _delete(o),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+    );
+  }
+}
+
+class _OfferDialog extends StatefulWidget {
+  const _OfferDialog({required this.salon, this.offer});
+
+  final Salon salon;
+  final Offer? offer;
+
+  @override
+  State<_OfferDialog> createState() => _OfferDialogState();
+}
+
+class _OfferDialogState extends State<_OfferDialog> {
+  final _formKey = GlobalKey<FormState>();
+  late final _title = TextEditingController(text: widget.offer?.title);
+  late final _value = TextEditingController(
+    text: widget.offer?.value.toString(),
+  );
+  late final _minTotal = TextEditingController(
+    text: (widget.offer?.minTotal ?? 0).toString(),
+  );
+  late OfferKind _kind = widget.offer?.kind ?? OfferKind.percent;
+  late int? _serviceId = widget.offer?.serviceId;
+  late DateTime? _endsAt = widget.offer?.endsAt;
+  late bool _active = widget.offer?.active ?? true;
+  bool _saving = false;
+
+  @override
+  void dispose() {
+    _title.dispose();
+    _value.dispose();
+    _minTotal.dispose();
+    super.dispose();
+  }
+
+  Future<void> _pickEnd() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      firstDate: now,
+      lastDate: now.add(const Duration(days: 365)),
+      initialDate: _endsAt != null && _endsAt!.isAfter(now) ? _endsAt! : now,
+      helpText: 'Offer runs until the end of',
+    );
+    if (picked != null) {
+      setState(
+        () => _endsAt = DateTime(picked.year, picked.month, picked.day + 1),
+      );
+    }
+  }
+
+  Future<void> _save() async {
+    if (!_formKey.currentState!.validate()) return;
+    setState(() => _saving = true);
+    try {
+      await SalonRepository().saveOffer(
+        id: widget.offer?.id,
+        salonId: widget.salon.id,
+        title: _title.text.trim(),
+        kind: _kind,
+        value: int.parse(_value.text.trim()),
+        serviceId: _serviceId,
+        minTotal: int.tryParse(_minTotal.text.trim()) ?? 0,
+        startsAt: widget.offer?.startsAt,
+        endsAt: _endsAt,
+        active: _active,
+      );
+      if (mounted) Navigator.pop(context, true);
+    } on RepositoryException catch (error) {
+      if (!mounted) return;
+      setState(() => _saving = false);
+      showAppMessage(context, error.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final services = widget.salon.services;
+    return AlertDialog(
+      backgroundColor: AppColors.surface,
+      title: Text(widget.offer == null ? 'Add offer' : 'Edit offer'),
+      content: Form(
+        key: _formKey,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextFormField(
+                controller: _title,
+                autofocus: widget.offer == null,
+                textCapitalization: TextCapitalization.sentences,
+                decoration: const InputDecoration(
+                  labelText: 'Title',
+                  hintText: 'e.g. Weekday special',
+                ),
+                validator: (v) => (v?.trim().length ?? 0) < 2
+                    ? 'Enter at least 2 characters.'
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.m),
+              SegmentedButton<OfferKind>(
+                segments: const [
+                  ButtonSegment(value: OfferKind.percent, label: Text('% off')),
+                  ButtonSegment(value: OfferKind.flat, label: Text('₹ off')),
+                ],
+                selected: {_kind},
+                onSelectionChanged: (v) => setState(() => _kind = v.first),
+              ),
+              const SizedBox(height: AppSpacing.m),
+              TextFormField(
+                controller: _value,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: InputDecoration(
+                  labelText: _kind == OfferKind.percent
+                      ? 'Percent off'
+                      : 'Rupees off',
+                  prefixText: _kind == OfferKind.flat ? '₹ ' : null,
+                  suffixText: _kind == OfferKind.percent ? '%' : null,
+                ),
+                validator: (v) {
+                  final n = int.tryParse(v?.trim() ?? '');
+                  if (n == null || n < 1) return 'Enter a number above 0.';
+                  if (_kind == OfferKind.percent && n > 90) {
+                    return 'At most 90%.';
+                  }
+                  return null;
+                },
+              ),
+              const SizedBox(height: AppSpacing.m),
+              DropdownButtonFormField<int?>(
+                initialValue: services.any((s) => s.id == _serviceId)
+                    ? _serviceId
+                    : null,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Applies to'),
+                items: [
+                  const DropdownMenuItem<int?>(
+                    value: null,
+                    child: Text('Whole bill'),
+                  ),
+                  for (final s in services)
+                    DropdownMenuItem<int?>(
+                      value: s.id,
+                      child: Text(
+                        '${s.name} (₹${s.price})',
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                ],
+                onChanged: (v) => setState(() => _serviceId = v),
+              ),
+              const SizedBox(height: AppSpacing.m),
+              TextFormField(
+                controller: _minTotal,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  labelText: 'Minimum bill',
+                  prefixText: '₹ ',
+                  helperText: '0 = any bill',
+                ),
+              ),
+              const SizedBox(height: AppSpacing.s),
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Ends'),
+                subtitle: Text(
+                  _endsAt == null
+                      ? 'No end date'
+                      : 'After ${fmtDate(_endsAt!.subtract(const Duration(days: 1)))}',
+                ),
+                trailing: _endsAt == null
+                    ? const Icon(Icons.event_rounded)
+                    : IconButton(
+                        tooltip: 'Remove end date',
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => setState(() => _endsAt = null),
+                      ),
+                onTap: _pickEnd,
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Active'),
+                subtitle: const Text('Turn off to pause without deleting.'),
+                value: _active,
+                onChanged: (v) => setState(() => _active = v),
               ),
             ],
           ),

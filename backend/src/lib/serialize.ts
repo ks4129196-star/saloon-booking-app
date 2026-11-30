@@ -1,7 +1,8 @@
 // JSON shapes sent to the app. Field names are snake_case, the same as the
 // rows Supabase returned, so the Flutter models keep working unchanged.
 
-import type { Booking, Chair, QueueToken, Salon, SalonStaff, Service, User } from '../generated/prisma/client.js';
+import type { Booking, Chair, Offer, QueueToken, Salon, SalonStaff, Service, User } from '../generated/prisma/client.js';
+import { offerIsLive } from '../salons/catalog.js';
 import type { LiveInfo } from '../queue/live.js';
 
 export const profileJson = (user: User) => ({
@@ -31,6 +32,19 @@ export const serviceJson = (service: Service) => ({
   category: service.category,
 });
 
+export const offerJson = (offer: Offer) => ({
+  id: offer.id,
+  salon_id: offer.salonId,
+  title: offer.title,
+  kind: offer.kind,
+  value: offer.value,
+  service_id: offer.serviceId,
+  min_total: offer.minTotal,
+  starts_at: offer.startsAt?.toISOString() ?? null,
+  ends_at: offer.endsAt?.toISOString() ?? null,
+  active: offer.active,
+});
+
 export const chairJson = (chair: Chair) => ({
   id: chair.id,
   salon_id: chair.salonId,
@@ -44,7 +58,11 @@ export const chairJson = (chair: Chair) => ({
  * someone joining now (null when closed or every chair is on break) and the
  * token numbers in the chairs.
  */
-export const salonJson = (salon: Salon & { services?: Service[]; chairs?: Chair[] }, live?: LiveInfo) => ({
+export const salonJson = (
+  salon: Salon & { services?: Service[]; chairs?: Chair[]; offers?: Offer[] },
+  live?: LiveInfo,
+  now = new Date(),
+) => ({
   id: salon.id,
   owner_id: salon.ownerId,
   name: salon.name,
@@ -64,6 +82,16 @@ export const salonJson = (salon: Salon & { services?: Service[]; chairs?: Chair[
   queue_paused: live?.estimate.paused ?? false,
   now_serving: (live?.tokens ?? []).filter((t) => t.status === 'serving').map((t) => t.number),
   highlights: salon.highlights,
+  category: salon.category,
+  amenities: salon.amenities,
+  images: salon.images,
+  /** Free chairs right now (0 when closed or the queue is paused). */
+  free_chairs:
+    live && live.open && !live.estimate.paused
+      ? (salon.chairs ?? []).filter((c) => c.status === 'free').length
+      : 0,
+  /** Offers customers can use now; owners see all of them via /salons/:id/offers. */
+  offers: (salon.offers ?? []).filter((o) => offerIsLive(o, now)).map(offerJson),
   services: (salon.services ?? []).map(serviceJson),
   chairs: (salon.chairs ?? []).map(chairJson),
 });
@@ -82,11 +110,15 @@ export const bookingJson = (
   notes: booking.notes,
   slot_start: booking.slotStart.toISOString(),
   services: booking.services,
+  subtotal: booking.subtotal,
+  discount: booking.discount,
+  offer_title: booking.offerTitle,
   total: booking.total,
   minutes: booking.minutes,
   status: booking.status,
   payment_method: booking.paymentMethod,
   payment_status: booking.paymentStatus,
+  created_at: booking.createdAt.toISOString(),
 });
 
 type TokenWithChair = QueueToken & { chair?: { name: string } | null; salon?: { name: string } };

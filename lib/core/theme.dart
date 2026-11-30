@@ -351,3 +351,6 @@ void showAppMessage(BuildContext context, String message) {
     ..hideCurrentSnackBar()
     ..showSnackBar(SnackBar(content: Text(message)));
 }
+
+/// e.g. "5 Dec".
+String fmtDate(DateTime t) => '${t.day} ${fmtMonth(t)}';

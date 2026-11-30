@@ -13,7 +13,7 @@ import { errorHandler, notFoundHandler } from './lib/errors.js';
 import { paymentsEnabled } from './payments/razorpay.js';
 import { paymentsRouter } from './payments/routes.js';
 import { queueRouter, salonQueueRouter } from './queue/routes.js';
-import { chairsRouter, salonsRouter, servicesRouter } from './salons/routes.js';
+import { chairsRouter, offersRouter, salonsRouter, servicesRouter } from './salons/routes.js';
 
 export function createApp() {
   const app = express();
@@ -43,6 +43,7 @@ export function createApp() {
   app.use('/salons', salonsRouter);
   app.use('/services', servicesRouter);
   app.use('/chairs', chairsRouter);
+  app.use('/offers', offersRouter);
   app.use('/bookings', bookingsRouter);
   app.use('/admin', adminRouter);
   app.use('/assistant', assistantRouter);

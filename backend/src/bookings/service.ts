@@ -11,6 +11,7 @@
 // Online payments hold the blocks as `pending_payment` for 15 minutes.
 
 import { canManageSalon } from '../auth/rbac.js';
+import { quote } from '../salons/catalog.js';
 import { prisma } from '../db.js';
 import type { Chair, Prisma, Salon, User } from '../generated/prisma/client.js';
 import { BookingStatus, PaymentMethod, PaymentStatus, TokenStatus } from '../generated/prisma/enums.js';
@@ -224,6 +225,7 @@ export async function createBooking(user: User, input: NewBooking) {
     throw badRequest('One of the selected services is no longer offered.');
   }
   const minutes = services.reduce((sum, s) => sum + s.minutes, 0);
+  const price = quote(services, await prisma.offer.findMany({ where: { salonId: salon.id, active: true } }));
 
   const now = Date.now();
   const start = input.slotStart;
@@ -290,7 +292,10 @@ export async function createBooking(user: User, input: NewBooking) {
             notes: input.notes ?? '',
             slotStart: start,
             services: services.map((s) => ({ name: s.name, price: s.price, minutes: s.minutes })),
-            total: services.reduce((sum, s) => sum + s.price, 0),
+            subtotal: price.subtotal,
+            discount: price.discount,
+            offerTitle: price.offer?.title ?? '',
+            total: price.total,
             minutes,
             status: online ? BookingStatus.pending_payment : BookingStatus.confirmed,
             paymentMethod: input.paymentMethod,

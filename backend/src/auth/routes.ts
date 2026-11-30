@@ -162,6 +162,42 @@ meRouter.get('/', (req, res) => {
   res.json(profileJson(currentUser(req)));
 });
 
+/** Ids of the salons this user saved, newest first. */
+meRouter.get('/favorites', async (req, res) => {
+  const rows = await prisma.favorite.findMany({
+    where: { userId: currentUser(req).id },
+    orderBy: { createdAt: 'desc' },
+    select: { salonId: true },
+  });
+  res.json(rows.map((r) => r.salonId));
+});
+
+const favoriteSalonId = (value: unknown) => {
+  const id = Number(value);
+  if (!Number.isInteger(id) || id <= 0) throw notFound('This salon no longer exists.');
+  return id;
+};
+
+meRouter.put('/favorites/:salonId', async (req, res) => {
+  const salonId = favoriteSalonId(req.params.salonId);
+  if (!(await prisma.salon.findUnique({ where: { id: salonId }, select: { id: true } }))) {
+    throw notFound('This salon no longer exists.');
+  }
+  const userId = currentUser(req).id;
+  await prisma.favorite.upsert({
+    where: { userId_salonId: { userId, salonId } },
+    create: { userId, salonId },
+    update: {},
+  });
+  res.status(204).end();
+});
+
+meRouter.delete('/favorites/:salonId', async (req, res) => {
+  const salonId = favoriteSalonId(req.params.salonId);
+  await prisma.favorite.deleteMany({ where: { userId: currentUser(req).id, salonId } });
+  res.status(204).end();
+});
+
 meRouter.patch('/', async (req, res) => {
   const body = profileUpdate.parse(req.body);
   const user = await prisma.user.update({

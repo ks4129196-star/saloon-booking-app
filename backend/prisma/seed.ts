@@ -58,6 +58,17 @@ const salons: [string, string, keyof typeof menu, string, string, number, number
   ['Serenity Spa & Salon', 'Premium Salon & Spa', 'premium', 'Ground Floor, Crown Mall, Highway Road', '+91 98765 00008', 4.8, 702, 3500, 2000, 600, 1320, 6, 2, ['AC', 'Premium products', 'Parking', 'Card / UPI accepted']],
 ];
 
+// Highlights that are also a filterable amenity.
+const AMENITY_FROM_HIGHLIGHT: Record<string, string> = {
+  AC: 'ac',
+  Parking: 'parking',
+  'Home service available': 'home_service',
+  'Walk-ins welcome': 'walk_in',
+  'Wi-Fi': 'wifi',
+  'Card / UPI accepted': 'card_upi',
+  'UPI accepted': 'card_upi',
+};
+
 async function main() {
   if ((await prisma.salon.count()) > 0) {
     console.log('Salons already exist; skipping the demo seed.');
@@ -78,6 +89,10 @@ async function main() {
         closeMin,
         staff,
         highlights,
+        category: kind === 'barber' ? 'male' : kind === 'parlour' ? 'female' : 'unisex',
+        amenities: Object.entries(AMENITY_FROM_HIGHLIGHT)
+          .filter(([text]) => highlights.includes(text))
+          .map(([, amenity]) => amenity),
         services: {
           create: menu[kind]!.map(([serviceName, price, minutes, category]) => ({
             name: serviceName,

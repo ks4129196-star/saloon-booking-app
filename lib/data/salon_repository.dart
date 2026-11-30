@@ -143,6 +143,76 @@ class SalonRepository {
   Future<void> deleteService(int id) =>
       _guard(() => _api.delete('/services/$id'));
 
+  // --------------------------------- Pricing ---------------------------------
+
+  /// The price of [serviceIds] now, with the best offer, as the server will
+  /// charge it.
+  Future<PriceQuote> fetchQuote(int salonId, List<int> serviceIds) => _guard(
+    () async => PriceQuote.fromJson(
+      await _map(
+        _api.getPublic(
+          '/salons/$salonId/quote',
+          query: {'service_ids': serviceIds.join(',')},
+        ),
+      ),
+    ),
+  );
+
+  // --------------------------------- Offers ----------------------------------
+
+  /// Every offer of a salon, including paused and expired ones (owners).
+  Future<List<Offer>> fetchOffers(int salonId) => _guard(
+    () async =>
+        (await _list(_api.get('/salons/$salonId/offers')))
+            .map(Offer.fromJson)
+            .toList(),
+  );
+
+  Future<void> saveOffer({
+    int? id,
+    required int salonId,
+    required String title,
+    required OfferKind kind,
+    required int value,
+    int? serviceId,
+    int minTotal = 0,
+    DateTime? startsAt,
+    DateTime? endsAt,
+    bool active = true,
+  }) => _guard(() {
+    final values = {
+      'title': title,
+      'kind': kind.name,
+      'value': value,
+      'service_id': serviceId,
+      'min_total': minTotal,
+      'starts_at': startsAt?.toUtc().toIso8601String(),
+      'ends_at': endsAt?.toUtc().toIso8601String(),
+      'active': active,
+    };
+    return id == null
+        ? _api.post('/salons/$salonId/offers', values)
+        : _api.patch('/offers/$id', values);
+  });
+
+  Future<void> deleteOffer(int id) => _guard(() => _api.delete('/offers/$id'));
+
+  // ------------------------------- Favourites --------------------------------
+
+  /// Ids of the salons the signed-in user saved, newest first.
+  Future<List<int>> fetchFavorites() => _guard(
+    () async =>
+        (await _list(_api.get('/me/favorites')))
+            .map((e) => (e as num).toInt())
+            .toList(),
+  );
+
+  Future<void> setFavorite(int salonId, bool favorite) => _guard(
+    () => favorite
+        ? _api.put('/me/favorites/$salonId')
+        : _api.delete('/me/favorites/$salonId'),
+  );
+
   // --------------------------------- Chairs ----------------------------------
 
   /// Adds a chair; the server names it "Chair N" when [name] is null.
@@ -167,9 +237,10 @@ class SalonRepository {
   // Owner or admin only. Staff run the queue and chairs at the salon.
 
   Future<List<StaffMember>> fetchStaff(int salonId) => _guard(
-    () async => (await _list(
-      _api.get('/salons/$salonId/staff'),
-    )).map(StaffMember.fromJson).toList(),
+    () async =>
+        (await _list(_api.get('/salons/$salonId/staff')))
+            .map(StaffMember.fromJson)
+            .toList(),
   );
 
   /// Adds the account with [email] as staff. It must already exist.

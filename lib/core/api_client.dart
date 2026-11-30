@@ -97,6 +97,9 @@ class ApiClient {
   Future<Object?> patch(String path, [Object? body]) =>
       _authed('PATCH', path, body: body);
 
+  Future<Object?> put(String path, [Object? body]) =>
+      _authed('PUT', path, body: body);
+
   Future<Object?> delete(String path) => _authed('DELETE', path);
 
   /// A request that needs no session (sign-up, login, codes).

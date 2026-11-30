@@ -62,6 +62,7 @@ model User {
   emailCodes    EmailCode[]
   refreshTokens RefreshToken[]
   staffAt       SalonStaff[]
+  favorites     Favorite[]
 
   @@map("users")
 }
@@ -97,31 +98,40 @@ model RefreshToken {
 }
 
 model Salon {
-  id         Int      @id @default(autoincrement())
-  ownerId    String?  @map("owner_id") @db.Uuid
+  id         Int           @id @default(autoincrement())
+  ownerId    String?       @map("owner_id") @db.Uuid
   name       String
-  type       String   @default("Salon")
-  address    String   @default("")
-  phone      String   @default("")
-  rating     Decimal  @default(0) @db.Decimal(2, 1)
-  reviews    Int      @default(0)
+  type       String        @default("Salon")
+  address    String        @default("")
+  phone      String        @default("")
+  rating     Decimal       @default(0) @db.Decimal(2, 1)
+  reviews    Int           @default(0)
   lat        Float
   lon        Float
-  timezone   String   @default("Asia/Kolkata")
-  openMin    Int      @map("open_min")
-  closeMin   Int      @map("close_min")
-  staff      Int      @default(1)
-  highlights String[] @default([])
-  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz
+  timezone   String        @default("Asia/Kolkata")
+  openMin    Int           @map("open_min")
+  closeMin   Int           @map("close_min")
+  staff      Int           @default(1)
+  highlights String[]      @default([])
+  /// Who the salon serves; customers filter by it.
+  category   SalonCategory @default(unisex)
+  /// Facilities from a fixed list (see src/salons/catalog.ts), filterable.
+  amenities  String[]      @default([])
+  /// Photo URLs (https) pasted by the owner; the first is the cover.
+  images     String[]      @default([])
+  createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz
 
-  owner    User?     @relation(fields: [ownerId], references: [id], onDelete: SetNull)
-  services Service[]
-  bookings Booking[]
-  chairs   Chair[]
-  tokens   QueueToken[]
-  staffers SalonStaff[]
+  owner     User?        @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  services  Service[]
+  bookings  Booking[]
+  chairs    Chair[]
+  tokens    QueueToken[]
+  staffers  SalonStaff[]
+  favorites Favorite[]
+  offers    Offer[]
 
   @@index([ownerId])
+  @@index([category])
   @@map("salons")
 }
 
@@ -181,6 +191,55 @@ model BookingSlot {
   @@map("booking_slots")
 }
 
+enum SalonCategory {
+  male
+  female
+  unisex
+}
+
+/// A salon a customer saved.
+model Favorite {
+  userId    String   @map("user_id") @db.Uuid
+  salonId   Int      @map("salon_id")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  salon Salon @relation(fields: [salonId], references: [id], onDelete: Cascade)
+
+  @@id([userId, salonId])
+  @@index([salonId])
+  @@map("favorites")
+}
+
+enum OfferKind {
+  percent // value is % off (1-90)
+  flat // value is rupees off
+}
+
+/// A discount set by the owner. The server applies the best one that fits
+/// when a booking is made; the app never sends prices or discounts.
+model Offer {
+  id        Int       @id @default(autoincrement())
+  salonId   Int       @map("salon_id")
+  title     String
+  kind      OfferKind
+  value     Int
+  /// Only this service is discounted; null = the whole bill.
+  serviceId Int?      @map("service_id")
+  /// Bill (before discount) must be at least this much.
+  minTotal  Int       @default(0) @map("min_total")
+  startsAt  DateTime? @map("starts_at") @db.Timestamptz
+  endsAt    DateTime? @map("ends_at") @db.Timestamptz
+  active    Boolean   @default(true)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  salon   Salon    @relation(fields: [salonId], references: [id], onDelete: Cascade)
+  service Service? @relation(fields: [serviceId], references: [id], onDelete: Cascade)
+
+  @@index([salonId])
+  @@map("offers")
+}
+
 model Service {
   id       Int    @id @default(autoincrement())
   salonId  Int    @map("salon_id")
@@ -189,7 +248,8 @@ model Service {
   minutes  Int
   category String @default("Other")
 
-  salon Salon @relation(fields: [salonId], references: [id], onDelete: Cascade)
+  salon  Salon   @relation(fields: [salonId], references: [id], onDelete: Cascade)
+  offers Offer[]
 
   @@index([salonId])
   @@map("services")
@@ -208,6 +268,11 @@ model Booking {
   customerPhone     String        @default("") @map("customer_phone")
   notes             String        @default("")
   services          Json          @default("[]")
+  /// Sum of the service prices.
+  subtotal          Int           @default(0)
+  /// Taken off by [offerTitle]; total = subtotal - discount.
+  discount          Int           @default(0)
+  offerTitle        String        @default("") @map("offer_title")
   total             Int
   minutes           Int
   status            BookingStatus @default(confirmed)
