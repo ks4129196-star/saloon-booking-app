@@ -18,9 +18,8 @@ import '../owner/manage_salons_screen.dart';
 import '../owner/staff_dashboard_screen.dart';
 import '../queue/queue_widgets.dart';
 import 'chair_widgets.dart';
+import 'salon_filters.dart';
 import 'salon_detail_page.dart';
-
-enum SortBy { nearest, leastWait }
 
 enum _MenuAction {
   signIn,
@@ -65,9 +64,7 @@ class _HomeScreenState extends State<HomeScreen> {
   Map<int, Set<DateTime>> _taken = {};
   DateTime _updatedAt = DateTime.now();
 
-  SortBy _sort = SortBy.nearest;
-  bool _openNowOnly = false;
-  bool _lowWaitOnly = false;
+  SalonFilters _filters = SalonFilters.none;
   String _query = '';
   final _searchController = TextEditingController();
 
@@ -191,47 +188,37 @@ class _HomeScreenState extends State<HomeScreen> {
     return s.waitMinutes(now);
   }
 
-  bool get _filtersActive =>
-      _openNowOnly || _lowWaitOnly || _sort != SortBy.nearest;
+  bool get _filtersActive => !_filters.isEmpty;
 
-  void _clearFilters() => setState(() {
-    _openNowOnly = false;
-    _lowWaitOnly = false;
-    _sort = SortBy.nearest;
-  });
+  void _clearFilters() => setState(() => _filters = SalonFilters.none);
 
-  List<Salon> _visible(DateTime now) {
+  bool _matchesQuery(Salon s) {
     final q = _query.trim().toLowerCase();
-    final list = _salons.where((s) {
-      if (_openNowOnly && !s.isOpen(now)) return false;
-      if (_lowWaitOnly) {
-        final w = _walkInWait(s, now);
-        if (w == null || w >= 15) return false;
-      }
-      if (q.isNotEmpty) {
-        final inServices = s.services.any(
-          (e) => e.name.toLowerCase().contains(q),
-        );
-        if (!s.name.toLowerCase().contains(q) &&
-            !s.type.toLowerCase().contains(q) &&
-            !inServices) {
-          return false;
-        }
-      }
-      return true;
-    }).toList();
+    if (q.isEmpty) return true;
+    return s.name.toLowerCase().contains(q) ||
+        s.type.toLowerCase().contains(q) ||
+        s.services.any((e) => e.name.toLowerCase().contains(q));
+  }
 
-    if (_sort == SortBy.nearest) {
-      list.sort((a, b) => a.distance.compareTo(b.distance));
-    } else {
-      list.sort((a, b) {
-        final wa = _walkInWait(a, now) ?? 9999;
-        final wb = _walkInWait(b, now) ?? 9999;
-        final c = wa.compareTo(wb);
-        return c != 0 ? c : a.distance.compareTo(b.distance);
-      });
-    }
+  List<Salon> _apply(SalonFilters f, DateTime now) {
+    int? wait(Salon s) => _walkInWait(s, now);
+    final list = _salons
+        .where((s) => _matchesQuery(s) && f.matches(s, now, wait))
+        .toList();
+    f.sortList(list, wait);
     return list;
+  }
+
+  List<Salon> _visible(DateTime now) => _apply(_filters, now);
+
+  Future<void> _openFilters() async {
+    final now = DateTime.now();
+    final result = await showFilterSheet(
+      context,
+      initial: _filters,
+      countFor: (f) => _apply(f, now).length,
+    );
+    if (result != null && mounted) setState(() => _filters = result);
   }
 
   Future<void> _push(Widget screen) async {
@@ -359,14 +346,22 @@ class _HomeScreenState extends State<HomeScreen> {
             AppSpacing.m,
             AppSpacing.s,
           ),
-          child: TextField(
-            controller: _searchController,
-            onChanged: (v) => setState(() => _query = v),
-            decoration: const InputDecoration(
-              hintText: 'Search salon, parlour or service (e.g. facial)',
-              prefixIcon: Icon(Icons.search_rounded),
-              contentPadding: EdgeInsets.zero,
-            ),
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _searchController,
+                  onChanged: (v) => setState(() => _query = v),
+                  decoration: const InputDecoration(
+                    hintText: 'Search salon, parlour or service (e.g. facial)',
+                    prefixIcon: Icon(Icons.search_rounded),
+                    contentPadding: EdgeInsets.zero,
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.s),
+              _FilterButton(count: _filters.activeCount, onTap: _openFilters),
+            ],
           ),
         ),
         SizedBox(
@@ -374,49 +369,7 @@ class _HomeScreenState extends State<HomeScreen> {
           child: ListView(
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.m),
-            children: [
-              _chip(
-                'Nearest',
-                Icons.near_me_rounded,
-                _sort == SortBy.nearest,
-                () => setState(() => _sort = SortBy.nearest),
-              ),
-              _chip(
-                'Least wait',
-                Icons.hourglass_bottom_rounded,
-                _sort == SortBy.leastWait,
-                () => setState(() => _sort = SortBy.leastWait),
-              ),
-              _chip(
-                'Open now',
-                Icons.storefront_rounded,
-                _openNowOnly,
-                () => setState(() => _openNowOnly = !_openNowOnly),
-              ),
-              _chip(
-                'Wait under 15 min',
-                Icons.timer_outlined,
-                _lowWaitOnly,
-                () => setState(() => _lowWaitOnly = !_lowWaitOnly),
-              ),
-              if (_filtersActive)
-                Padding(
-                  padding: const EdgeInsets.only(right: AppSpacing.s),
-                  child: ActionChip(
-                    avatar: const Icon(
-                      Icons.close_rounded,
-                      size: 16,
-                      color: AppColors.textSecondary,
-                    ),
-                    label: const Text('Clear'),
-                    labelStyle: const TextStyle(
-                      color: AppColors.textSecondary,
-                      fontWeight: FontWeight.w600,
-                    ),
-                    onPressed: _clearFilters,
-                  ),
-                ),
-            ],
+            children: _quickPills(),
           ),
         ),
         Padding(
@@ -424,15 +377,23 @@ class _HomeScreenState extends State<HomeScreen> {
             horizontal: AppSpacing.m,
             vertical: AppSpacing.s,
           ),
-          child: Align(
-            alignment: Alignment.centerLeft,
-            child: Text(
-              '${list.length} SALON${list.length == 1 ? '' : 'S'}'
-              '${_filtersActive ? ' OF ${_salons.length}' : ' NEARBY'}  •  '
-              '${_sort == SortBy.leastWait ? 'LEAST WAIT FIRST' : 'NEAREST FIRST'}'
-              '  •  UPDATED ${fmtDateTime(_updatedAt)}',
-              style: AppText.eyebrow,
-            ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Showing ${list.length} result${list.length == 1 ? '' : 's'}'
+                  '${_filtersActive || _query.isNotEmpty ? ' of ${_salons.length}' : ' near you'}',
+                  style: const TextStyle(
+                    color: AppColors.textSecondary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Text(
+                'UPDATED ${fmtDateTime(_updatedAt)}',
+                style: AppText.eyebrow,
+              ),
+            ],
           ),
         ),
         Expanded(
@@ -448,18 +409,14 @@ class _HomeScreenState extends State<HomeScreen> {
                         child: Text(
                           _salons.isEmpty
                               ? 'No salons have been added yet.'
-                              : _lowWaitOnly
-                              ? 'No open salon has a wait under 15 min.'
-                              : _openNowOnly
-                              ? 'No salons are open right now.'
-                              : 'No salons match your search.',
+                              : 'No salons match your search or filters.',
                           style: const TextStyle(
                             color: AppColors.textSecondary,
                           ),
                         ),
                       ),
                       if (_salons.isNotEmpty &&
-                          (_openNowOnly || _lowWaitOnly || _query.isNotEmpty))
+                          (_filtersActive || _query.isNotEmpty))
                         Center(
                           child: TextButton(
                             onPressed: () {
@@ -500,12 +457,89 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _chip(
-    String label,
-    IconData icon,
-    bool selected,
-    VoidCallback onTap,
-  ) {
+  /// The row under the search bar: toggles for the common filters plus
+  /// dropdown-style pills that open the full sheet, like the design.
+  List<Widget> _quickPills() {
+    final f = _filters;
+    void toggle(Feature x) => setState(() => _filters = f.toggleFeature(x));
+    final live = f.features.contains(Feature.liveChair);
+    return [
+      _pill(
+        label: 'Live',
+        icon: Icons.sensors_rounded,
+        selected: live,
+        onTap: () => toggle(Feature.liveChair),
+        onClear: live ? () => toggle(Feature.liveChair) : null,
+      ),
+      _pill(
+        label: f.sort.label,
+        icon: Icons.swap_vert_rounded,
+        selected: f.sort != SortBy.nearest,
+        dropdown: true,
+        onTap: _openFilters,
+      ),
+      _pill(
+        label: f.maxKm == null ? 'Distance' : fmtKm(f.maxKm!),
+        icon: Icons.near_me_rounded,
+        selected: f.maxKm != null,
+        dropdown: true,
+        onTap: _openFilters,
+      ),
+      _pill(
+        label: f.minRating == null ? 'Rating' : fmtRating(f.minRating!),
+        icon: Icons.star_rounded,
+        selected: f.minRating != null,
+        dropdown: true,
+        onTap: _openFilters,
+      ),
+      _pill(
+        label: f.shopType == ShopType.any ? 'Shop type' : f.shopType.label,
+        icon: Icons.storefront_rounded,
+        selected: f.shopType != ShopType.any,
+        dropdown: true,
+        onTap: _openFilters,
+      ),
+      _pill(
+        label: 'Open now',
+        icon: Icons.schedule_rounded,
+        selected: f.features.contains(Feature.openNow),
+        onTap: () => toggle(Feature.openNow),
+      ),
+      _pill(
+        label: 'Wait < 15 min',
+        icon: Icons.timer_outlined,
+        selected: f.features.contains(Feature.lowWait),
+        onTap: () => toggle(Feature.lowWait),
+      ),
+      if (_filtersActive)
+        Padding(
+          padding: const EdgeInsets.only(right: AppSpacing.s),
+          child: ActionChip(
+            avatar: const Icon(
+              Icons.close_rounded,
+              size: 16,
+              color: AppColors.textSecondary,
+            ),
+            label: const Text('Clear all'),
+            labelStyle: const TextStyle(
+              color: AppColors.textSecondary,
+              fontWeight: FontWeight.w600,
+            ),
+            onPressed: _clearFilters,
+          ),
+        ),
+    ];
+  }
+
+  Widget _pill({
+    required String label,
+    required IconData icon,
+    required bool selected,
+    required VoidCallback onTap,
+    bool dropdown = false,
+    VoidCallback? onClear,
+  }) {
+    final fg = selected ? AppColors.onGold : AppColors.textPrimary;
     return Padding(
       padding: const EdgeInsets.only(right: AppSpacing.s),
       child: ChoiceChip(
@@ -514,13 +548,24 @@ class _HomeScreenState extends State<HomeScreen> {
           size: 16,
           color: selected ? AppColors.onGold : AppColors.textSecondary,
         ),
-        label: Text(label),
+        label: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(label),
+            if (dropdown)
+              Icon(Icons.arrow_drop_down_rounded, size: 18, color: fg),
+            if (onClear != null) ...[
+              const SizedBox(width: 4),
+              GestureDetector(
+                onTap: onClear,
+                child: Icon(Icons.close_rounded, size: 15, color: fg),
+              ),
+            ],
+          ],
+        ),
         selected: selected,
         showCheckmark: false,
-        labelStyle: TextStyle(
-          color: selected ? AppColors.onGold : AppColors.textPrimary,
-          fontWeight: FontWeight.w600,
-        ),
+        labelStyle: TextStyle(color: fg, fontWeight: FontWeight.w600),
         side: BorderSide(
           color: selected ? Colors.transparent : AppColors.divider,
         ),
@@ -929,6 +974,41 @@ class SalonCard extends StatelessWidget {
                 ],
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Square "tune" button beside the search bar with a badge showing how many
+/// filters are on.
+class _FilterButton extends StatelessWidget {
+  const _FilterButton({required this.count, required this.onTap});
+
+  final int count;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = count > 0;
+    return Badge(
+      isLabelVisible: active,
+      label: Text('$count'),
+      backgroundColor: AppColors.error,
+      child: Material(
+        color: active ? AppColors.gold : AppColors.card,
+        borderRadius: BorderRadius.circular(AppRadius.button),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(AppRadius.button),
+          onTap: onTap,
+          child: SizedBox(
+            width: 48,
+            height: 48,
+            child: Icon(
+              Icons.tune_rounded,
+              color: active ? AppColors.onGold : AppColors.textPrimary,
+            ),
           ),
         ),
       ),
