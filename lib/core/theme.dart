@@ -2,42 +2,63 @@ import 'package:flutter/material.dart';
 
 // ----------------------------- Design tokens ---------------------------------
 //
-// A luxury salon & parlour look: deep espresso-plum surfaces, a rose-gold
-// accent, soft blush highlights and serif display headings.
+// BarberLive: clean white surfaces, a bold red brand colour, soft shadows and
+// modern sans-serif type. Token names are kept from the first design so every
+// screen picks the new look up from here (`gold` is the brand accent).
 
 class AppColors {
-  static const bg = Color(0xFF110D0F);
-  static const surface = Color(0xFF1A1417);
-  static const card = Color(0xFF231B1F);
-  static const cardHigh = Color(0xFF2D2328);
+  static const bg = Color(0xFFF8F8FA);
+  static const surface = Color(0xFFFFFFFF);
+  static const card = Color(0xFFFFFFFF);
+  static const cardHigh = Color(0xFFF1F1F4);
 
-  /// The brand accent (rose gold). Kept as `gold` so every screen shares it.
-  static const gold = Color(0xFFE3B48F);
-  static const goldDeep = Color(0xFFB9805F);
-  static const blush = Color(0xFFF4D8CB);
-  static const onGold = Color(0xFF2B1810);
+  /// The brand accent: BarberLive red.
+  static const gold = Color(0xFFE50920);
+  static const goldDeep = Color(0xFFB80719);
 
-  static const error = Color(0xFFF0767E);
-  static const success = Color(0xFF62D2A2);
-  static const warning = Color(0xFFF2B863);
-  static const info = Color(0xFF94BCF2);
-  static const textPrimary = Color(0xFFF8F1EC);
-  static const textSecondary = Color(0xFFAE9EA5);
-  static const divider = Color(0xFF3A2E34);
+  /// Secondary red, for icons and highlights on white.
+  static const blush = Color(0xFFFF3348);
 
-  /// Rose-gold sheen for primary highlights (token numbers, monograms).
+  /// Text and icons on the brand red.
+  static const onGold = Color(0xFFFFFFFF);
+
+  /// A pale red wash behind selected or highlighted items.
+  static const tint = Color(0xFFFFEEF0);
+
+  static const error = Color(0xFFDC2626);
+  static const success = Color(0xFF22C55E);
+  static const warning = Color(0xFFF59E0B);
+  static const info = Color(0xFF3B82F6);
+  static const star = Color(0xFFFFB400);
+  static const textPrimary = Color(0xFF171717);
+  static const textSecondary = Color(0xFF777777);
+  static const divider = Color(0xFFE8E8EC);
+
+  /// Red sheen for primary highlights (token numbers, selected chips).
   static const brandGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [Color(0xFFF4D2B8), gold, goldDeep],
+    colors: [blush, gold, goldDeep],
   );
 
-  /// Soft plum wash for hero panels.
+  /// Soft wash for header panels.
   static const heroGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [Color(0xFF3A2430), Color(0xFF241A20), Color(0xFF1A1417)],
+    colors: [Color(0xFFFFF1F2), Color(0xFFFFFFFF)],
   );
+
+  /// Dark overlay so white text reads on photos and the hero banner.
+  static const photoScrim = LinearGradient(
+    begin: Alignment.centerLeft,
+    end: Alignment.centerRight,
+    colors: [Color(0xF0111111), Color(0x99111111), Color(0x00111111)],
+  );
+
+  /// The soft shadow under cards.
+  static const cardShadow = [
+    BoxShadow(color: Color(0x14000000), blurRadius: 18, offset: Offset(0, 6)),
+  ];
 }
 
 class AppRadius {
@@ -54,22 +75,17 @@ class AppSpacing {
   static const double xl = 32;
 }
 
-/// Serif display type for titles, prices and token numbers.
+/// Bold display type for titles, prices and token numbers.
 class AppText {
-  static const _serif = 'Georgia';
-  static const _serifFallback = ['Noto Serif', 'serif', 'Times New Roman'];
-
   static TextStyle display(
     double size, {
     Color color = AppColors.textPrimary,
-    FontWeight weight = FontWeight.w700,
+    FontWeight weight = FontWeight.w800,
   }) => TextStyle(
-    fontFamily: _serif,
-    fontFamilyFallback: _serifFallback,
     fontSize: size,
     fontWeight: weight,
     color: color,
-    letterSpacing: 0.2,
+    letterSpacing: -0.2,
     height: 1.2,
   );
 
@@ -88,17 +104,17 @@ class AppText {
 }
 
 ThemeData buildAppTheme() {
-  final base = ThemeData(brightness: Brightness.dark, useMaterial3: true);
+  final base = ThemeData(brightness: Brightness.light, useMaterial3: true);
   final roundedButton = RoundedRectangleBorder(
     borderRadius: BorderRadius.circular(AppRadius.button),
   );
   return base.copyWith(
     scaffoldBackgroundColor: AppColors.bg,
-    colorScheme: const ColorScheme.dark(
+    colorScheme: const ColorScheme.light(
       primary: AppColors.gold,
       onPrimary: AppColors.onGold,
       secondary: AppColors.blush,
-      onSecondary: AppColors.onGold,
+      onSecondary: Colors.white,
       surface: AppColors.surface,
       onSurface: AppColors.textPrimary,
       surfaceContainerHighest: AppColors.cardHigh,
@@ -119,11 +135,12 @@ ThemeData buildAppTheme() {
     cardTheme: CardThemeData(
       color: AppColors.card,
       surfaceTintColor: Colors.transparent,
-      elevation: 0,
+      shadowColor: const Color(0x22000000),
+      elevation: 2,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadius.card),
-        side: BorderSide(color: AppColors.divider.withValues(alpha: 0.6)),
+        side: const BorderSide(color: AppColors.divider, width: 0.6),
       ),
     ),
     elevatedButtonTheme: ElevatedButtonThemeData(
@@ -151,7 +168,7 @@ ThemeData buildAppTheme() {
     outlinedButtonTheme: OutlinedButtonThemeData(
       style: OutlinedButton.styleFrom(
         foregroundColor: AppColors.gold,
-        side: const BorderSide(color: AppColors.goldDeep),
+        side: const BorderSide(color: AppColors.gold),
         padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
         textStyle: const TextStyle(fontWeight: FontWeight.w600),
         shape: roundedButton,
@@ -172,7 +189,7 @@ ThemeData buildAppTheme() {
         ),
         backgroundColor: WidgetStateProperty.resolveWith(
           (states) => states.contains(WidgetState.selected)
-              ? AppColors.gold.withValues(alpha: 0.18)
+              ? AppColors.tint
               : AppColors.surface,
         ),
         foregroundColor: WidgetStateProperty.resolveWith(
@@ -183,7 +200,7 @@ ThemeData buildAppTheme() {
       ),
     ),
     chipTheme: ChipThemeData(
-      backgroundColor: AppColors.card,
+      backgroundColor: AppColors.surface,
       selectedColor: AppColors.gold,
       disabledColor: AppColors.surface,
       side: const BorderSide(color: AppColors.divider),
@@ -264,9 +281,9 @@ ThemeData buildAppTheme() {
     ),
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
-      backgroundColor: AppColors.cardHigh,
-      contentTextStyle: const TextStyle(color: AppColors.textPrimary),
-      actionTextColor: AppColors.gold,
+      backgroundColor: AppColors.textPrimary,
+      contentTextStyle: const TextStyle(color: Colors.white),
+      actionTextColor: AppColors.blush,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadius.button),
       ),
@@ -281,11 +298,43 @@ ThemeData buildAppTheme() {
     datePickerTheme: DatePickerThemeData(
       backgroundColor: AppColors.surface,
       surfaceTintColor: Colors.transparent,
-      headerBackgroundColor: AppColors.card,
-      headerForegroundColor: AppColors.textPrimary,
+      headerBackgroundColor: AppColors.gold,
+      headerForegroundColor: Colors.white,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadius.card + 4),
       ),
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: AppColors.surface,
+      surfaceTintColor: Colors.transparent,
+      indicatorColor: AppColors.tint,
+      elevation: 8,
+      shadowColor: const Color(0x22000000),
+      height: 66,
+      iconTheme: WidgetStateProperty.resolveWith(
+        (states) => IconThemeData(
+          color: states.contains(WidgetState.selected)
+              ? AppColors.gold
+              : AppColors.textSecondary,
+        ),
+      ),
+      labelTextStyle: WidgetStateProperty.resolveWith(
+        (states) => TextStyle(
+          fontSize: 12,
+          fontWeight: states.contains(WidgetState.selected)
+              ? FontWeight.w700
+              : FontWeight.w500,
+          color: states.contains(WidgetState.selected)
+              ? AppColors.gold
+              : AppColors.textSecondary,
+        ),
+      ),
+    ),
+    tabBarTheme: const TabBarThemeData(
+      indicatorColor: AppColors.gold,
+      labelColor: AppColors.gold,
+      unselectedLabelColor: AppColors.textSecondary,
+      dividerColor: AppColors.divider,
     ),
     textTheme: base.textTheme
         .apply(

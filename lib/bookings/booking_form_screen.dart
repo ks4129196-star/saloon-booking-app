@@ -4,18 +4,21 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../core/realtime.dart';
+import '../core/salon_visuals.dart';
 import '../core/theme.dart';
-import '../core/ui.dart';
 import '../data/salon_repository.dart';
 import '../models/profile.dart';
 import '../models/salon.dart';
 import '../payments/razorpay_checkout.dart';
+import '../salons/salon_filters.dart' show ServiceTag;
+import 'booking_confirmation_screen.dart';
 
 /// How many days ahead customers can book (the server allows 14).
 const bookingDays = 14;
 
-/// The appointment form: date, chair, time from the live free slots, and the
-/// customer's details. Pops with `true` once booked.
+/// Book Appointment: services, an optional stylist (chair), a date and a free
+/// time from the server, the customer's details and the price (worked out by
+/// the server, offers included). Pops with `true` once booked.
 class BookingFormScreen extends StatefulWidget {
   const BookingFormScreen({
     super.key,
@@ -25,6 +28,8 @@ class BookingFormScreen extends StatefulWidget {
   });
 
   final Salon salon;
+
+  /// Services picked on the salon page; more can be added here.
   final List<Service> services;
   final Profile profile;
 
@@ -40,6 +45,11 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
   final _notes = TextEditingController();
 
   late Salon _salon = widget.salon;
+  late final Set<int> _serviceIds = {
+    ...widget.services.map((s) => s.id),
+    if (widget.services.isEmpty && widget.salon.services.isNotEmpty)
+      widget.salon.services.first.id,
+  };
   late DateTime _day = _today;
   int? _chairId; // null: any free chair
   DateTime? _start;
@@ -47,8 +57,10 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
 
   List<AvailableSlot>? _slots;
   String? _slotsError;
+  PriceQuote? _quote;
   bool _submitting = false;
   int _request = 0;
+  int _quoteRequest = 0;
 
   StreamSubscription<RealtimeEvent>? _live;
   Timer? _liveReload;
@@ -58,8 +70,13 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     return DateTime(now.year, now.month, now.day);
   }
 
-  int get _minutes => widget.services.fold(0, (sum, s) => sum + s.minutes);
-  int get _total => widget.services.fold(0, (sum, s) => sum + s.price);
+  List<Service> get _services =>
+      _salon.services.where((s) => _serviceIds.contains(s.id)).toList();
+  int get _minutes => _services.fold(0, (sum, s) => sum + s.minutes);
+  int get _subtotal => _services.fold(0, (sum, s) => sum + s.price);
+
+  /// What will be charged: the server's quote once it is in.
+  int get _total => _quote?.total ?? _subtotal;
 
   /// Times the chosen chair (or any chair) is free for the whole appointment.
   bool _fits(AvailableSlot slot) =>
@@ -68,25 +85,31 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
   @override
   void initState() {
     super.initState();
-    _loadSlots();
-    // Someone else booked or cancelled, or the owner changed chairs.
+    _reloadAll();
+    // Someone else booked or cancelled, or the owner changed chairs/prices.
     _live = Realtime.instance.events
         .where((event) => event.salonId == _salon.id)
         .listen((event) {
           if (!mounted) return;
-          if (event.type == 'salon:changed') {
-            setState(() {
-              _salon = Salon.fromJson(event.data);
-              if (_chairId != null &&
-                  !_salon.chairs.any((c) => c.id == _chairId)) {
-                _chairId = null;
-              }
-            });
-          }
           if (event.type == 'salon:deleted') {
             showAppMessage(context, 'This salon is no longer listed.');
             Navigator.of(context).pop();
             return;
+          }
+          if (event.type == 'salon:changed') {
+            final fresh = Salon.fromJson(event.data)
+              ..distance = _salon.distance;
+            setState(() {
+              _salon = fresh;
+              _serviceIds.removeWhere(
+                (id) => !fresh.services.any((s) => s.id == id),
+              );
+              if (_chairId != null &&
+                  !fresh.chairs.any((c) => c.id == _chairId)) {
+                _chairId = null;
+              }
+            });
+            _loadQuote();
           }
           _liveReload?.cancel();
           _liveReload = Timer(const Duration(milliseconds: 400), _loadSlots);
@@ -103,9 +126,37 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     super.dispose();
   }
 
+  void _reloadAll() {
+    _loadSlots();
+    _loadQuote();
+  }
+
+  Future<void> _loadQuote() async {
+    final request = ++_quoteRequest;
+    final ids = _serviceIds.toList();
+    if (ids.isEmpty) {
+      setState(() => _quote = null);
+      return;
+    }
+    try {
+      final quote = await _repository.fetchQuote(_salon.id, ids);
+      if (mounted && request == _quoteRequest) setState(() => _quote = quote);
+    } on RepositoryException {
+      // Shown without a discount; the server still prices the booking.
+      if (mounted && request == _quoteRequest) setState(() => _quote = null);
+    }
+  }
+
   Future<void> _loadSlots() async {
     final request = ++_request;
     final day = _day;
+    if (_serviceIds.isEmpty) {
+      setState(() {
+        _slots = const [];
+        _start = null;
+      });
+      return;
+    }
     setState(() => _slotsError = null);
     try {
       final slots = await _repository.fetchAvailability(
@@ -120,13 +171,25 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         final start = _start;
         if (start != null && !slots.any((s) => s.start == start && _fits(s))) {
           _start = null;
-          showAppMessage(context, 'That time was just booked. Pick another.');
+          showAppMessage(context, 'That time is no longer free. Pick another.');
         }
       });
     } on RepositoryException catch (error) {
       if (!mounted || request != _request) return;
       setState(() => _slotsError = error.message);
     }
+  }
+
+  void _toggleService(Service s) {
+    setState(() {
+      if (_serviceIds.contains(s.id)) {
+        _serviceIds.remove(s.id);
+      } else {
+        _serviceIds.add(s.id);
+      }
+      _slots = null;
+    });
+    _reloadAll();
   }
 
   void _pickDay(DateTime day) {
@@ -151,19 +214,25 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
   }
 
   Future<void> _submit() async {
+    if (_serviceIds.isEmpty) {
+      showAppMessage(context, 'Select at least one service.');
+      return;
+    }
     final start = _start;
     if (start == null) {
-      showAppMessage(context, 'Pick a time.');
+      showAppMessage(context, 'Pick a time slot.');
       return;
     }
     if (!_form.currentState!.validate()) return;
 
     setState(() => _submitting = true);
     try {
+      // The server checks the salon, chair and time again and refuses a
+      // double booking; nothing is confirmed until it says so.
       final (booking, payment) = await _repository.createBooking(
         salonId: _salon.id,
         slotStart: start,
-        serviceIds: widget.services.map((s) => s.id),
+        serviceIds: _serviceIds,
         payOnline: _payOnline,
         chairId: _chairId,
         customerName: _name.text.trim(),
@@ -171,28 +240,17 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         notes: _notes.text.trim(),
       );
       if (!mounted) return;
-
-      if (payment != null) {
-        final result = await openRazorpayCheckout(payment);
-        if (!mounted) return;
-        if (!result.succeeded) {
-          showAppMessage(
-            context,
-            '${result.error} Your chair is held for 15 minutes, then released.',
-          );
-          Navigator.of(context).pop(true);
-          return;
-        }
-        await _repository.verifyPayment(
-          orderId: result.orderId!,
-          paymentId: result.paymentId!,
-          signature: result.signature!,
-        );
-        if (!mounted) return;
-      }
-
-      await _showConfirmation(booking, paid: payment != null);
-      if (mounted) Navigator.of(context).pop(true);
+      await Navigator.of(context).pushReplacement(
+        MaterialPageRoute<bool>(
+          builder: (_) => BookingConfirmationScreen(
+            booking: booking,
+            salon: _salon,
+            profile: widget.profile,
+            payment: payment,
+          ),
+        ),
+        result: true,
+      );
     } on RepositoryException catch (error) {
       if (!mounted) return;
       showAppMessage(context, error.message);
@@ -203,186 +261,84 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     }
   }
 
-  Future<void> _showConfirmation(Booking booking, {required bool paid}) {
-    final now = DateTime.now();
-    return showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: AppColors.surface,
-        icon: const Icon(
-          Icons.check_circle_rounded,
-          color: AppColors.success,
-          size: 44,
-        ),
-        title: Text(paid ? 'Paid and booked' : 'Booked'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              _salon.name,
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Text(
-              '${fmtDay(booking.slotStart, now)}, '
-              '${fmtDateTime(booking.slotStart)} – ${fmtDateTime(booking.end)}',
-              style: const TextStyle(color: AppColors.gold),
-            ),
-            if (booking.chairName != null) Text(booking.chairName!),
-            const SizedBox(height: AppSpacing.s),
-            const Text(
-              'You can see or cancel it under My bookings.',
-              textAlign: TextAlign.center,
-              style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
-            ),
-          ],
-        ),
-        actions: [
-          ElevatedButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Done'),
-          ),
-        ],
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
-    final start = _start;
+    final ready = _serviceIds.isNotEmpty && _start != null && !_submitting;
     return Scaffold(
-      appBar: AppBar(title: const Text('Book an appointment')),
-      bottomNavigationBar: SafeArea(
-        child: Container(
-          padding: const EdgeInsets.all(AppSpacing.m),
-          decoration: const BoxDecoration(
-            color: AppColors.surface,
-            border: Border(top: BorderSide(color: AppColors.divider)),
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text.rich(
-                      TextSpan(
-                        children: [
-                          TextSpan(
-                            text: '₹$_total',
-                            style: AppText.display(20, color: AppColors.gold),
-                          ),
-                          TextSpan(
-                            text: '   $_minutes min',
-                            style: AppText.muted,
-                          ),
-                        ],
-                      ),
-                    ),
-                    Text(
-                      start == null
-                          ? 'Pick a time'
-                          : '${fmtDay(start, now)}, ${fmtDateTime(start)} – '
-                                '${fmtDateTime(start.add(Duration(minutes: _minutes)))}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: start == null
-                            ? AppColors.textSecondary
-                            : AppColors.gold,
-                        fontSize: 12.5,
-                      ),
-                    ),
-                  ],
+      appBar: AppBar(title: const Text('Book Appointment')),
+      bottomNavigationBar: Container(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.m + 4,
+          AppSpacing.s + 4,
+          AppSpacing.m + 4,
+          AppSpacing.s + 4,
+        ),
+        decoration: const BoxDecoration(
+          color: AppColors.surface,
+          boxShadow: AppColors.cardShadow,
+        ),
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            height: 54,
+            child: FilledButton(
+              style: FilledButton.styleFrom(
+                shape: const StadiumBorder(),
+                textStyle: const TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w800,
                 ),
               ),
-              ElevatedButton(
-                onPressed: start == null || _submitting ? null : _submit,
-                style: ElevatedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.l,
-                    vertical: 14,
-                  ),
-                ),
-                child: _submitting
-                    ? const SizedBox(
-                        width: 18,
-                        height: 18,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: AppColors.onGold,
-                        ),
-                      )
-                    : Text(_payOnline ? 'Pay & book' : 'Confirm booking'),
-              ),
-            ],
+              onPressed: ready ? _submit : null,
+              child: _submitting
+                  ? const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2.4,
+                        color: Colors.white,
+                      ),
+                    )
+                  : Text(
+                      _serviceIds.isEmpty
+                          ? 'Select a service'
+                          : _start == null
+                          ? 'Pick a time · ₹$_total'
+                          : '${_payOnline ? 'Pay & Confirm' : 'Confirm Booking'} · ₹$_total',
+                    ),
+            ),
           ),
         ),
       ),
       body: Form(
         key: _form,
         child: ListView(
-          padding: const EdgeInsets.all(AppSpacing.m),
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.m + 4,
+            AppSpacing.s,
+            AppSpacing.m + 4,
+            AppSpacing.l,
+          ),
           children: [
-            _Summary(salon: _salon, services: widget.services),
-            const SizedBox(height: AppSpacing.l),
-
-            const SectionTitle('Pick a date', step: 1),
-            SizedBox(
-              height: 82,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                itemCount: bookingDays,
-                separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.s),
-                itemBuilder: (context, i) {
-                  final day = DateTime(
-                    _today.year,
-                    _today.month,
-                    _today.day + i,
-                  );
-                  return _DateCard(
-                    day: day,
-                    label: i == 0 ? 'Today' : fmtWeekday(day),
-                    selected: day == _day,
-                    onTap: () => _pickDay(day),
-                  );
-                },
-              ),
+            _salonHeader(),
+            _title(
+              'Select Service',
+              action: _salon.services.length > 3 ? 'See All' : null,
+              onAction: _allServices,
             ),
-            const SizedBox(height: AppSpacing.l),
-
+            _serviceCards(),
             if (_salon.chairs.length > 1) ...[
-              const SectionTitle(
-                'Choose your chair',
-                step: 2,
-                subtitle: 'Each chair is one stylist.',
-              ),
-              Wrap(
-                spacing: AppSpacing.s,
-                runSpacing: AppSpacing.s,
-                children: [
-                  _chairChip(null, 'Any free chair'),
-                  for (final chair in _salon.chairs)
-                    _chairChip(chair.id, chair.name),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.l),
+              _title('Select Staff (Optional)'),
+              _staffRow(),
             ],
-
-            SectionTitle(
-              'Select a time',
-              step: _salon.chairs.length > 1 ? 3 : 2,
-              trailing: '$_minutes min • live',
+            _title('Select Date'),
+            _dateRow(),
+            _title(
+              'Select Time Slot',
+              note: _serviceIds.isEmpty ? null : '$_minutes min · live',
             ),
-            _timeGrid(now),
-            const SizedBox(height: AppSpacing.l),
-
-            SectionTitle(
-              'Your details',
-              step: _salon.chairs.length > 1 ? 4 : 3,
-            ),
+            _timeSlots(),
+            _title('Your Details'),
             TextFormField(
               controller: _name,
               textCapitalization: TextCapitalization.words,
@@ -390,6 +346,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
               maxLength: 80,
               decoration: const InputDecoration(
                 labelText: 'Name',
+                prefixIcon: Icon(Icons.person_outline_rounded),
                 counterText: '',
               ),
               validator: (v) => (v?.trim().isEmpty ?? true)
@@ -407,7 +364,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
               ],
               decoration: const InputDecoration(
                 labelText: 'Phone (optional)',
-                helperText: 'So the salon can reach you if something changes.',
+                prefixIcon: Icon(Icons.call_outlined),
                 counterText: '',
               ),
               validator: (v) {
@@ -422,17 +379,15 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
             TextFormField(
               controller: _notes,
               maxLength: 500,
-              minLines: 2,
+              minLines: 1,
               maxLines: 4,
               decoration: const InputDecoration(
                 labelText: 'Notes for the stylist (optional)',
-                hintText: 'e.g. Short on the sides, allergic to henna',
+                prefixIcon: Icon(Icons.edit_note_rounded),
               ),
             ),
-
             if (onlinePaymentSupported) ...[
-              const SizedBox(height: AppSpacing.m),
-              const SectionTitle('Payment'),
+              _title('Payment'),
               SegmentedButton<bool>(
                 showSelectedIcon: false,
                 segments: const [
@@ -451,41 +406,234 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
                 onSelectionChanged: (v) => setState(() => _payOnline = v.first),
               ),
             ],
-            const SizedBox(height: AppSpacing.l),
+            if (_serviceIds.isNotEmpty) ...[
+              _title('Price Summary'),
+              _priceSummary(),
+            ],
           ],
         ),
       ),
     );
   }
 
-  Widget _chairChip(int? chairId, String label) {
-    final selected = _chairId == chairId;
-    return ChoiceChip(
-      avatar: Icon(
-        chairId == null ? Icons.auto_awesome_rounded : Icons.event_seat_rounded,
-        size: 16,
-        color: selected ? AppColors.onGold : AppColors.gold,
-      ),
-      label: Text(label),
-      selected: selected,
-      showCheckmark: false,
-      labelStyle: TextStyle(
-        color: selected ? AppColors.onGold : AppColors.textPrimary,
-        fontWeight: FontWeight.w600,
-      ),
-      onSelected: (_) => _pickChair(chairId),
+  Widget _title(
+    String text, {
+    String? action,
+    VoidCallback? onAction,
+    String? note,
+  }) => Padding(
+    padding: const EdgeInsets.only(top: AppSpacing.l - 2, bottom: 10),
+    child: Row(
+      children: [
+        Expanded(child: Text(text, style: AppText.display(16.5))),
+        if (note != null) Text(note, style: AppText.muted),
+        if (action != null)
+          TextButton.icon(
+            onPressed: onAction,
+            iconAlignment: IconAlignment.end,
+            icon: const Icon(Icons.arrow_forward_rounded, size: 16),
+            label: Text(action),
+            style: TextButton.styleFrom(
+              visualDensity: VisualDensity.compact,
+              padding: EdgeInsets.zero,
+            ),
+          ),
+      ],
+    ),
+  );
+
+  Widget _salonHeader() {
+    return Row(
+      children: [
+        SizedBox(
+          width: 92,
+          height: 64,
+          child: SalonPhoto(salon: _salon, radius: 12, iconSize: 22),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                _salon.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppText.display(17),
+              ),
+              const SizedBox(height: 3),
+              Row(
+                children: [
+                  const Icon(
+                    Icons.location_on_outlined,
+                    size: 14,
+                    color: AppColors.textSecondary,
+                  ),
+                  Text(fmtDistance(_salon.distance), style: AppText.muted),
+                  const Text('  ·  ', style: AppText.muted),
+                  Flexible(child: RatingRow(salon: _salon, size: 12)),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 
-  Widget _timeGrid(DateTime now) {
+  Widget _serviceCards() {
+    if (_salon.services.isEmpty) {
+      return const Text(
+        'This salon has not listed any services yet.',
+        style: TextStyle(color: AppColors.textSecondary),
+      );
+    }
+    // Selected first so they are always in view.
+    final list = [
+      ..._salon.services.where((s) => _serviceIds.contains(s.id)),
+      ..._salon.services.where((s) => !_serviceIds.contains(s.id)),
+    ];
+    return SizedBox(
+      height: 112,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        clipBehavior: Clip.none,
+        itemCount: list.length,
+        separatorBuilder: (_, _) => const SizedBox(width: 10),
+        itemBuilder: (_, i) => _ServiceCard(
+          service: list[i],
+          selected: _serviceIds.contains(list[i].id),
+          onTap: () => _toggleService(list[i]),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _allServices() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.75,
+            ),
+            child: ListView(
+              shrinkWrap: true,
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.m,
+                0,
+                AppSpacing.m,
+                AppSpacing.m,
+              ),
+              children: [
+                Text('All services', style: AppText.display(18)),
+                const SizedBox(height: AppSpacing.s),
+                for (final s in _salon.services)
+                  CheckboxListTile(
+                    value: _serviceIds.contains(s.id),
+                    title: Text(s.name),
+                    subtitle: Text('${s.minutes} min', style: AppText.muted),
+                    secondary: Text(
+                      '₹${s.price}',
+                      style: const TextStyle(fontWeight: FontWeight.w800),
+                    ),
+                    onChanged: (_) {
+                      _toggleService(s);
+                      setSheet(() {});
+                    },
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _staffRow() {
+    return SizedBox(
+      height: 98,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: [
+          _StaffAvatar(
+            label: 'Any',
+            icon: Icons.groups_rounded,
+            selected: _chairId == null,
+            onTap: () => _pickChair(null),
+          ),
+          for (final c in _salon.chairs)
+            _StaffAvatar(
+              label: c.name,
+              status: c.status,
+              selected: _chairId == c.id,
+              onTap: () => _pickChair(c.id),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _dateRow() {
+    return SizedBox(
+      height: 58,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        itemCount: bookingDays,
+        separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.s),
+        itemBuilder: (context, i) {
+          final day = DateTime(_today.year, _today.month, _today.day + i);
+          final selected = day == _day;
+          return _ChoiceBox(
+            selected: selected,
+            onTap: () => _pickDay(day),
+            width: 66,
+            semantics: fmtDay(day, DateTime.now()),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  i == 0 ? 'Today' : fmtWeekday(day),
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: selected ? Colors.white : AppColors.textPrimary,
+                  ),
+                ),
+                Text(
+                  '${fmtMonth(day)} ${day.day}',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: selected ? Colors.white : AppColors.textSecondary,
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _timeSlots() {
+    if (_serviceIds.isEmpty) {
+      return const Text(
+        'Select a service to see free times.',
+        style: TextStyle(color: AppColors.textSecondary),
+      );
+    }
     final slots = _slots;
     if (_slotsError != null && slots == null) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      return Row(
         children: [
-          Text(
-            _slotsError!,
-            style: const TextStyle(color: AppColors.textSecondary),
+          Expanded(
+            child: Text(
+              _slotsError!,
+              style: const TextStyle(color: AppColors.textSecondary),
+            ),
           ),
           TextButton(onPressed: _loadSlots, child: const Text('Try again')),
         ],
@@ -494,7 +642,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
     if (slots == null) {
       return const Padding(
         padding: EdgeInsets.all(AppSpacing.m),
-        child: Center(child: CircularProgressIndicator(color: AppColors.gold)),
+        child: Center(child: CircularProgressIndicator()),
       );
     }
     if (_salon.chairs.isEmpty) {
@@ -503,353 +651,375 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         style: TextStyle(color: AppColors.textSecondary),
       );
     }
-    if (slots.isEmpty) {
+    final free = slots.where(_fits).toList();
+    if (free.isEmpty) {
       return Text(
-        _day == _today
-            ? 'No more times today. Try another day.'
-            : 'No times this day: the salon is closed or these services '
-                  'run past closing time.',
+        slots.isEmpty
+            ? (_day == _today
+                  ? 'No more times today. Try another day.'
+                  : 'No times this day: the salon is closed or these '
+                        'services run past closing time.')
+            : 'Fully booked this day. Try another day'
+                  '${_chairId == null ? '' : ' or any staff'}.',
         style: const TextStyle(color: AppColors.textSecondary),
       );
     }
-    final open = slots.where(_fits).length;
     final showChairs = _chairId == null && _salon.chairs.length > 1;
-    final groups = <(String, IconData, List<AvailableSlot>)>[
-      ('Morning', Icons.wb_twilight_rounded, []),
-      ('Afternoon', Icons.wb_sunny_rounded, []),
-      ('Evening', Icons.nights_stay_rounded, []),
-    ];
-    for (final slot in slots) {
-      final h = slot.start.hour;
-      groups[h < 12 ? 0 : (h < 17 ? 1 : 2)].$3.add(slot);
-    }
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+    return Wrap(
+      spacing: AppSpacing.s,
+      runSpacing: AppSpacing.s,
       children: [
-        for (final (name, icon, group) in groups)
-          if (group.isNotEmpty) ...[
-            Padding(
-              padding: const EdgeInsets.only(bottom: AppSpacing.s),
-              child: Row(
+        for (final slot in free)
+          _ChoiceBox(
+            selected: slot.start == _start,
+            onTap: () => setState(() => _start = slot.start),
+            width: 98,
+            semantics:
+                '${fmtDateTime(slot.start)}, ${slot.chairIds.length} free',
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 9),
+              child: Column(
                 children: [
-                  Icon(icon, size: 15, color: AppColors.gold),
-                  const SizedBox(width: 6),
-                  Text(name.toUpperCase(), style: AppText.eyebrow),
-                  const SizedBox(width: AppSpacing.s),
                   Text(
-                    '${group.where(_fits).length} open',
-                    style: const TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 11.5,
+                    fmtDateTime(slot.start),
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: slot.start == _start
+                          ? Colors.white
+                          : AppColors.textPrimary,
                     ),
                   ),
+                  if (showChairs)
+                    Text(
+                      '${slot.chairIds.length} free',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        color: slot.start == _start
+                            ? Colors.white
+                            : AppColors.success,
+                      ),
+                    ),
                 ],
               ),
             ),
-            Wrap(
-              spacing: AppSpacing.s,
-              runSpacing: AppSpacing.s,
-              children: [
-                for (final slot in group)
-                  _TimeChip(
-                    slot: slot,
-                    fits: _fits(slot),
-                    selected: slot.start == _start,
-                    showChairs: showChairs,
-                    onTap: () => setState(() => _start = slot.start),
-                  ),
-              ],
+          ),
+      ],
+    );
+  }
+
+  Widget _priceSummary() {
+    final quote = _quote;
+    Widget line(
+      String label,
+      String value, {
+      Color? color,
+      bool bold = false,
+    }) => Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              label,
+              style: TextStyle(
+                color: color ?? AppColors.textSecondary,
+                fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
+                fontSize: bold ? 16 : 14,
+              ),
             ),
-            const SizedBox(height: AppSpacing.m),
-          ],
-        if (open == 0)
+          ),
           Text(
-            'Fully booked this day. Try another day'
-            '${_chairId == null ? '' : ' or any free chair'}.',
-            style: const TextStyle(color: AppColors.warning, fontSize: 12.5),
-          )
-        else
-          const Wrap(
-            spacing: AppSpacing.m,
-            runSpacing: AppSpacing.xs,
-            children: [
-              _Legend(color: AppColors.card, label: 'Available'),
-              _Legend(color: AppColors.gold, label: 'Selected'),
-              _Legend(color: AppColors.surface, label: 'Booked', struck: true),
-            ],
+            value,
+            style: TextStyle(
+              color: color ?? AppColors.textPrimary,
+              fontWeight: bold ? FontWeight.w900 : FontWeight.w600,
+              fontSize: bold ? 18 : 14,
+            ),
           ),
-      ],
+        ],
+      ),
+    );
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.m),
+        child: Column(
+          children: [
+            for (final s in _services) line(s.name, '₹${s.price}'),
+            const Divider(height: 20),
+            line('Subtotal', '₹${quote?.subtotal ?? _subtotal}'),
+            line(
+              quote?.offer == null
+                  ? 'Discount'
+                  : 'Discount (${quote!.offer!.title})',
+              quote == null || quote.discount == 0
+                  ? '₹0'
+                  : '– ₹${quote.discount}',
+              color: (quote?.discount ?? 0) > 0 ? AppColors.success : null,
+            ),
+            const Divider(height: 20),
+            line(
+              'Total payable',
+              '₹$_total',
+              color: AppColors.textPrimary,
+              bold: true,
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _payOnline
+                  ? 'You pay online now with Razorpay.'
+                  : 'You pay at the salon after your service.',
+              style: AppText.muted,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
 
-class _Legend extends StatelessWidget {
-  const _Legend({
-    required this.color,
-    required this.label,
-    this.struck = false,
-  });
-
-  final Color color;
-  final String label;
-  final bool struck;
-
-  @override
-  Widget build(BuildContext context) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 14,
-          height: 14,
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(4),
-            border: Border.all(color: AppColors.divider),
-          ),
-        ),
-        const SizedBox(width: 6),
-        Text(
-          label,
-          style: TextStyle(
-            color: AppColors.textSecondary,
-            fontSize: 12,
-            decoration: struck ? TextDecoration.lineThrough : null,
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-/// One day in the date strip: weekday, day number and month.
-class _DateCard extends StatelessWidget {
-  const _DateCard({
-    required this.day,
-    required this.label,
+class _ServiceCard extends StatelessWidget {
+  const _ServiceCard({
+    required this.service,
     required this.selected,
     required this.onTap,
   });
 
-  final DateTime day;
-  final String label;
+  final Service service;
   final bool selected;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final fg = selected ? AppColors.onGold : AppColors.textPrimary;
-    final sub = selected ? AppColors.onGold : AppColors.textSecondary;
     return Semantics(
       button: true,
       selected: selected,
-      label: fmtDay(day, DateTime.now()),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(14),
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 150),
+              width: 112,
+              height: 108,
+              padding: const EdgeInsets.all(8),
+              decoration: BoxDecoration(
+                color: selected ? AppColors.tint : AppColors.surface,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: selected ? AppColors.gold : AppColors.divider,
+                  width: selected ? 1.6 : 1,
+                ),
+              ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    ServiceTag.of(service)?.icon ?? Icons.spa_outlined,
+                    size: 28,
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    service.name,
+                    maxLines: 2,
+                    textAlign: TextAlign.center,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 12.5,
+                      height: 1.15,
+                    ),
+                  ),
+                  Text(
+                    '₹${service.price}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (selected)
+              const Positioned(
+                right: -4,
+                top: -4,
+                child: CircleAvatar(
+                  radius: 11,
+                  backgroundColor: AppColors.gold,
+                  child: Icon(
+                    Icons.check_rounded,
+                    size: 15,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// A stylist (chair) as a round avatar with their initials, or "Any".
+class _StaffAvatar extends StatelessWidget {
+  const _StaffAvatar({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.icon,
+    this.status,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final IconData? icon;
+  final ChairStatus? status;
+
+  String get _initials {
+    final words = label.split(RegExp(r'\s+')).where((w) => w.isNotEmpty);
+    return words.take(2).map((w) => w.characters.first.toUpperCase()).join();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dot = switch (status) {
+      ChairStatus.free => AppColors.success,
+      ChairStatus.busy => AppColors.warning,
+      ChairStatus.onBreak => AppColors.textSecondary,
+      null => null,
+    };
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '$label${status == null ? '' : ', ${status!.label}'}',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(40),
+        child: SizedBox(
+          width: 76,
+          child: Column(
+            children: [
+              Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  Container(
+                    width: 60,
+                    height: 60,
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: selected ? AppColors.gold : AppColors.divider,
+                        width: selected ? 2.4 : 1.2,
+                      ),
+                    ),
+                    child: CircleAvatar(
+                      backgroundColor: selected
+                          ? AppColors.tint
+                          : AppColors.cardHigh,
+                      foregroundColor: selected
+                          ? AppColors.gold
+                          : AppColors.textPrimary,
+                      child: icon != null
+                          ? Icon(icon)
+                          : Text(
+                              _initials,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                    ),
+                  ),
+                  if (selected)
+                    const Positioned(
+                      right: -2,
+                      top: -2,
+                      child: CircleAvatar(
+                        radius: 10,
+                        backgroundColor: AppColors.gold,
+                        child: Icon(
+                          Icons.check_rounded,
+                          size: 13,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  if (dot != null)
+                    Positioned(
+                      right: 2,
+                      bottom: 2,
+                      child: Container(
+                        width: 13,
+                        height: 13,
+                        decoration: BoxDecoration(
+                          color: dot,
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 2),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 5),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// A rounded box that turns red when selected (dates, times).
+class _ChoiceBox extends StatelessWidget {
+  const _ChoiceBox({
+    required this.selected,
+    required this.onTap,
+    required this.child,
+    required this.width,
+    required this.semantics,
+  });
+
+  final bool selected;
+  final VoidCallback onTap;
+  final Widget child;
+  final double width;
+  final String semantics;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: semantics,
       child: ExcludeSemantics(
         child: InkWell(
           onTap: onTap,
-          borderRadius: BorderRadius.circular(AppRadius.button + 2),
+          borderRadius: BorderRadius.circular(12),
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            width: 62,
+            duration: const Duration(milliseconds: 150),
+            width: width,
             decoration: BoxDecoration(
-              gradient: selected ? AppColors.brandGradient : null,
-              color: selected ? null : AppColors.card,
-              borderRadius: BorderRadius.circular(AppRadius.button + 2),
+              color: selected ? AppColors.gold : AppColors.surface,
+              borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: selected ? Colors.transparent : AppColors.divider,
+                color: selected ? AppColors.gold : AppColors.divider,
               ),
             ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  label.toUpperCase(),
-                  style: TextStyle(
-                    color: sub,
-                    fontSize: 10.5,
-                    fontWeight: FontWeight.w700,
-                    letterSpacing: 0.8,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text('${day.day}', style: AppText.display(22, color: fg)),
-                Text(fmtMonth(day), style: TextStyle(color: sub, fontSize: 11)),
-              ],
-            ),
+            child: child,
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _TimeChip extends StatelessWidget {
-  const _TimeChip({
-    required this.slot,
-    required this.fits,
-    required this.selected,
-    required this.showChairs,
-    required this.onTap,
-  });
-
-  final AvailableSlot slot;
-  final bool fits;
-  final bool selected;
-  final bool showChairs;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final free = slot.chairIds.length;
-    return Semantics(
-      button: true,
-      selected: selected,
-      enabled: fits,
-      label:
-          '${fmtDateTime(slot.start)}, '
-          '${fits ? (showChairs ? '$free free' : 'free') : 'booked'}',
-      child: ExcludeSemantics(
-        child: InkWell(
-          onTap: fits ? onTap : null,
-          borderRadius: BorderRadius.circular(AppRadius.button),
-          child: Container(
-            width: 94,
-            padding: const EdgeInsets.symmetric(vertical: AppSpacing.s + 2),
-            decoration: BoxDecoration(
-              gradient: selected ? AppColors.brandGradient : null,
-              color: selected
-                  ? null
-                  : (fits ? AppColors.card : AppColors.surface),
-              borderRadius: BorderRadius.circular(AppRadius.button),
-              border: Border.all(
-                color: selected
-                    ? Colors.transparent
-                    : AppColors.divider.withValues(alpha: fits ? 1 : 0.4),
-              ),
-            ),
-            child: Column(
-              children: [
-                Text(
-                  fmtDateTime(slot.start),
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: selected
-                        ? AppColors.onGold
-                        : (fits
-                              ? AppColors.textPrimary
-                              : AppColors.textSecondary),
-                    decoration: fits ? null : TextDecoration.lineThrough,
-                  ),
-                ),
-                if (showChairs && fits)
-                  Text(
-                    '$free ${free == 1 ? 'chair' : 'chairs'}',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: selected ? AppColors.onGold : AppColors.success,
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _Summary extends StatelessWidget {
-  const _Summary({required this.salon, required this.services});
-
-  final Salon salon;
-  final List<Service> services;
-
-  @override
-  Widget build(BuildContext context) {
-    final total = services.fold(0, (sum, s) => sum + s.price);
-    return HeroPanel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              BrandMonogram(name: salon.name, size: 48),
-              const SizedBox(width: AppSpacing.m),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      salon.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: AppText.display(18),
-                    ),
-                    if (salon.address.isNotEmpty)
-                      Text(
-                        salon.address,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: AppText.muted,
-                      ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.m),
-          const Text('YOUR SERVICES', style: AppText.eyebrow),
-          const SizedBox(height: AppSpacing.s),
-          for (final s in services)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.spa_outlined,
-                    size: 15,
-                    color: AppColors.blush,
-                  ),
-                  const SizedBox(width: AppSpacing.s),
-                  Expanded(child: Text(s.name)),
-                  Text(
-                    '${s.minutes} min',
-                    style: const TextStyle(
-                      color: AppColors.textSecondary,
-                      fontSize: 12.5,
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.m),
-                  SizedBox(
-                    width: 64,
-                    child: Text(
-                      '₹${s.price}',
-                      textAlign: TextAlign.right,
-                      style: const TextStyle(fontWeight: FontWeight.w700),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          Divider(
-            height: AppSpacing.l,
-            color: AppColors.gold.withValues(alpha: 0.25),
-          ),
-          Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'Total',
-                  style: TextStyle(color: AppColors.textSecondary),
-                ),
-              ),
-              Text(
-                '₹$total',
-                style: AppText.display(20, color: AppColors.gold),
-              ),
-            ],
-          ),
-        ],
       ),
     );
   }

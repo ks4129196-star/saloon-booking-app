@@ -69,7 +69,7 @@ void main() {
     await tester.pumpWidget(const MyApp());
     await tester.pump();
 
-    expect(find.text('Salons near you'), findsOneWidget);
+    expect(find.text('Home'), findsOneWidget); // bottom navigation
     expect(find.text('Create account'), findsNothing);
     expect(find.text('Log in'), findsNothing);
   });

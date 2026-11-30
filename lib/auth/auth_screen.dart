@@ -217,7 +217,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             ? 'Your best look starts here.'
                             : 'Welcome back.',
                         style: const TextStyle(
-                          color: Colors.white,
+                          color: AppColors.textPrimary,
                           fontSize: 32,
                           height: 1.15,
                           fontWeight: FontWeight.w700,
@@ -254,7 +254,7 @@ class _AuthScreenState extends State<AuthScreen> {
                           Padding(
                             padding: EdgeInsets.symmetric(horizontal: 14),
                             child: Text(
-                              'SALON FINDER',
+                              'BARBERLIVE',
                               style: TextStyle(
                                 color: _muted,
                                 fontSize: 10,
@@ -294,18 +294,24 @@ class _AuthScreenState extends State<AuthScreen> {
         const Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'SALONÉ',
-              style: TextStyle(
-                color: Colors.white,
-                letterSpacing: 2.4,
-                fontWeight: FontWeight.w800,
-                fontSize: 16,
+            Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(
+                    text: 'Barber',
+                    style: TextStyle(color: AppColors.textPrimary),
+                  ),
+                  TextSpan(
+                    text: 'Live',
+                    style: TextStyle(color: AppColors.gold),
+                  ),
+                ],
               ),
+              style: TextStyle(fontWeight: FontWeight.w900, fontSize: 22),
             ),
             SizedBox(height: 2),
             Text(
-              'YOUR STYLE, YOUR WAY',
+              'BOOK • TRACK • RELAX',
               style: TextStyle(color: _muted, fontSize: 9, letterSpacing: 1.4),
             ),
           ],
@@ -568,7 +574,9 @@ class _AuthScreenState extends State<AuthScreen> {
                 Text(
                   title,
                   style: TextStyle(
-                    color: selected ? Colors.white : const Color(0xFFD0D0D6),
+                    color: selected
+                        ? AppColors.textPrimary
+                        : AppColors.textSecondary,
                     fontWeight: FontWeight.w700,
                     fontSize: 14,
                   ),
@@ -599,7 +607,7 @@ class _AuthScreenState extends State<AuthScreen> {
           onSubmitted: (_) => _verifyCode(),
           textAlign: TextAlign.center,
           style: const TextStyle(
-            color: Colors.white,
+            color: AppColors.textPrimary,
             fontSize: 28,
             letterSpacing: 14,
             fontWeight: FontWeight.w700,

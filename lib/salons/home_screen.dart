@@ -1,224 +1,44 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
-import 'package:geolocator/geolocator.dart';
 
-import '../admin/admin_dashboard_screen.dart';
-import '../admin/users_screen.dart';
-import '../auth/session_gate.dart';
-import '../bookings/my_bookings_screen.dart';
-import '../claude/claude_chat_screen.dart';
-import '../core/realtime.dart';
+import '../core/salon_visuals.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
-import '../data/salon_repository.dart';
+import '../data/salons_store.dart';
 import '../models/profile.dart';
 import '../models/salon.dart';
 import '../owner/manage_salons_screen.dart';
-import '../owner/staff_dashboard_screen.dart';
 import '../queue/queue_widgets.dart';
-import 'chair_widgets.dart';
-import 'salon_filters.dart';
 import 'salon_detail_page.dart';
+import 'salon_filters.dart';
+import 'salon_results_screen.dart';
 
-enum _MenuAction {
-  signIn,
-  bookings,
-  dashboard,
-  manageSalons,
-  admin,
-  users,
-  logout,
-}
-
+/// The customer home: logo, hero banner, search, popular services, salon
+/// categories and the salons near you.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({
     super.key,
     required this.profile,
     required this.onReloadProfile,
+    this.onOpenBookings,
   });
 
   final Profile profile;
   final Future<void> Function() onReloadProfile;
+
+  /// Switches the shell to the Bookings tab (bell icon).
+  final VoidCallback? onOpenBookings;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  // Used when location is unavailable. The demo salons are around here.
-  static const _fallbackLat = 28.6139;
-  static const _fallbackLon = 77.2090;
-
-  final _repository = SalonRepository();
-
-  bool _loading = true;
-  String? _loadError;
-  bool _usingDemoLocation = false;
-  String _locationNote = '';
-  double _lat = _fallbackLat, _lon = _fallbackLon;
-  List<Salon> _salons = [];
-
-  /// The signed-in customer's walk-in token, shown above the list.
-  QueueToken? _myToken;
-  Map<int, Set<DateTime>> _taken = {};
-  DateTime _updatedAt = DateTime.now();
-
-  SalonFilters _filters = SalonFilters.none;
-  String _query = '';
-  final _searchController = TextEditingController();
-
-  StreamSubscription<RealtimeEvent>? _live;
-  Timer? _liveReload;
+  final _store = SalonsStore.instance;
 
   @override
   void initState() {
     super.initState();
-    _locateAndLoad();
-    // Queue sizes, salons and booked slots change live; refresh at most
-    // once a second.
-    _live = Realtime.instance.events
-        .where((event) => event.type != 'booking:changed')
-        .listen((_) {
-          _liveReload?.cancel();
-          _liveReload = Timer(const Duration(seconds: 1), () {
-            if (mounted && !_loading) _loadSalons();
-          });
-        });
-  }
-
-  @override
-  void dispose() {
-    _live?.cancel();
-    _liveReload?.cancel();
-    _searchController.dispose();
-    super.dispose();
-  }
-
-  Future<void> _locateAndLoad() async {
-    setState(() => _loading = true);
-    await _locate();
-    await _loadSalons();
-  }
-
-  Future<void> _locate() async {
-    var lat = _fallbackLat, lon = _fallbackLon;
-    var demo = true;
-    var note = 'Using a demo location.';
-    try {
-      if (!await Geolocator.isLocationServiceEnabled()) {
-        note = 'GPS is off, showing distances from a demo location.';
-      } else {
-        var perm = await Geolocator.checkPermission();
-        if (perm == LocationPermission.denied) {
-          perm = await Geolocator.requestPermission();
-        }
-        if (perm == LocationPermission.denied ||
-            perm == LocationPermission.deniedForever) {
-          note =
-              'Location permission denied, showing distances from a demo '
-              'location.';
-        } else {
-          final pos = await Geolocator.getCurrentPosition(
-            locationSettings: const LocationSettings(
-              accuracy: LocationAccuracy.high,
-              timeLimit: Duration(seconds: 15),
-            ),
-          );
-          lat = pos.latitude;
-          lon = pos.longitude;
-          demo = false;
-          note = '';
-        }
-      }
-    } catch (_) {
-      note = 'Could not get location, showing distances from a demo location.';
-    }
-    _lat = lat;
-    _lon = lon;
-    _usingDemoLocation = demo;
-    _locationNote = note;
-  }
-
-  Future<void> _loadSalons() async {
-    if (mounted && !_loading && _salons.isEmpty) {
-      setState(() => _loading = true);
-    }
-    try {
-      final now = DateTime.now();
-      final today = DateTime(now.year, now.month, now.day);
-      final results = await Future.wait([
-        _repository.fetchSalons(),
-        _repository.fetchTakenSlots(today, today.add(const Duration(days: 1))),
-      ]);
-      final salons = results[0] as List<Salon>;
-      for (final s in salons) {
-        s.distance = Geolocator.distanceBetween(_lat, _lon, s.lat, s.lon);
-      }
-      QueueToken? myToken;
-      if (!widget.profile.isGuest) {
-        try {
-          myToken = await _repository.fetchMyToken();
-        } on RepositoryException {
-          myToken = _myToken; // keep showing the last known token
-        }
-      }
-      if (!mounted) return;
-      setState(() {
-        _salons = salons;
-        _myToken = myToken;
-        _taken = results[1] as Map<int, Set<DateTime>>;
-        _updatedAt = DateTime.now();
-        _loadError = null;
-        _loading = false;
-      });
-    } on RepositoryException catch (error) {
-      if (!mounted) return;
-      setState(() {
-        _loadError = error.message;
-        _loading = false;
-      });
-    }
-  }
-
-  /// Wait a walk-in can actually expect; null when the salon is closed or
-  /// not taking walk-ins (all chairs on break / queue paused).
-  int? _walkInWait(Salon s, DateTime now) {
-    if (!s.isOpen(now) || s.allChairsOnBreak) return null;
-    return s.waitMinutes(now);
-  }
-
-  bool get _filtersActive => !_filters.isEmpty;
-
-  void _clearFilters() => setState(() => _filters = SalonFilters.none);
-
-  bool _matchesQuery(Salon s) {
-    final q = _query.trim().toLowerCase();
-    if (q.isEmpty) return true;
-    return s.name.toLowerCase().contains(q) ||
-        s.type.toLowerCase().contains(q) ||
-        s.services.any((e) => e.name.toLowerCase().contains(q));
-  }
-
-  List<Salon> _apply(SalonFilters f, DateTime now) {
-    int? wait(Salon s) => _walkInWait(s, now);
-    final list = _salons
-        .where((s) => _matchesQuery(s) && f.matches(s, now, wait))
-        .toList();
-    f.sortList(list, wait);
-    return list;
-  }
-
-  List<Salon> _visible(DateTime now) => _apply(_filters, now);
-
-  Future<void> _openFilters() async {
-    final now = DateTime.now();
-    final result = await showFilterSheet(
-      context,
-      initial: _filters,
-      countFor: (f) => _apply(f, now).length,
-    );
-    if (result != null && mounted) setState(() => _filters = result);
+    _store.ensureLoaded();
   }
 
   Future<void> _push(Widget screen) async {
@@ -226,465 +46,552 @@ class _HomeScreenState extends State<HomeScreen> {
       context,
       MaterialPageRoute<void>(builder: (_) => screen),
     );
-    if (mounted) _loadSalons();
+    if (mounted) _store.load();
   }
 
-  void _onMenu(_MenuAction action) {
-    switch (action) {
-      case _MenuAction.signIn:
-        showSignIn(context);
-      case _MenuAction.bookings:
-        _push(MyBookingsScreen(profile: widget.profile));
-      case _MenuAction.dashboard:
-        openStaffDashboard(context, widget.profile);
-      case _MenuAction.manageSalons:
-        _push(ManageSalonsScreen(profile: widget.profile));
-      case _MenuAction.admin:
-        _push(AdminDashboardScreen(profile: widget.profile));
-      case _MenuAction.users:
-        _push(UsersScreen(profile: widget.profile));
-      case _MenuAction.logout:
-        signOut(context, confirm: true);
-    }
+  void _openResults({
+    SalonFilters filters = SalonFilters.none,
+    bool search = false,
+    bool openFilters = false,
+  }) {
+    _push(
+      SalonResultsScreen(
+        profile: widget.profile,
+        initialFilters: filters,
+        autofocusSearch: search,
+        openFiltersFirst: openFilters,
+      ),
+    );
   }
+
+  void _openSalon(Salon salon) =>
+      _push(SalonDetailPage(salon: salon, profile: widget.profile));
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Salons near you'),
-        actions: [
-          IconButton(
-            tooltip: 'Ask Claude',
-            icon: const Icon(Icons.auto_awesome, color: AppColors.gold),
-            onPressed: () => Navigator.push(
-              context,
-              MaterialPageRoute<void>(builder: (_) => const ClaudeChatScreen()),
-            ),
-          ),
-          IconButton(
-            tooltip: 'Refresh location',
-            icon: const Icon(Icons.my_location, color: AppColors.gold),
-            onPressed: () {
-              widget.onReloadProfile();
-              _locateAndLoad();
-            },
-          ),
-          _AccountMenu(profile: widget.profile, onSelected: _onMenu),
-          const SizedBox(width: AppSpacing.xs),
-        ],
-      ),
       body: SafeArea(
-        child: _loading
-            ? const Center(
-                child: CircularProgressIndicator(color: AppColors.gold),
-              )
-            : _loadError != null && _salons.isEmpty
-            ? _ErrorView(message: _loadError!, onRetry: _loadSalons)
-            : _buildList(now),
+        bottom: false,
+        child: ListenableBuilder(
+          listenable: _store,
+          builder: (context, _) {
+            if (_store.loading && _store.salons.isEmpty) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (_store.error != null && _store.salons.isEmpty) {
+              return ErrorView(message: _store.error!, onRetry: _store.refresh);
+            }
+            return RefreshIndicator(
+              onRefresh: () async {
+                await widget.onReloadProfile();
+                await _store.refresh();
+              },
+              child: _content(DateTime.now()),
+            );
+          },
+        ),
       ),
     );
   }
 
-  Widget _buildList(DateTime now) {
-    final list = _visible(now);
-    return Column(
+  Widget _content(DateTime now) {
+    final near = [..._store.salons]
+      ..sort((a, b) => a.distance.compareTo(b.distance));
+    final profile = widget.profile;
+    const pad = EdgeInsets.symmetric(horizontal: AppSpacing.m + 4);
+    return ListView(
+      padding: const EdgeInsets.only(bottom: AppSpacing.l),
       children: [
-        if (_usingDemoLocation)
-          Container(
-            width: double.infinity,
-            color: AppColors.warning.withValues(alpha: 0.15),
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.m,
-              vertical: AppSpacing.s,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.m + 4,
+            AppSpacing.m,
+            AppSpacing.s,
+            AppSpacing.s,
+          ),
+          child: Row(
+            children: [
+              const Expanded(child: BarberLiveLogo()),
+              IconButton(
+                tooltip: 'My bookings and queue updates',
+                icon: Badge(
+                  isLabelVisible: _store.myToken != null,
+                  smallSize: 9,
+                  backgroundColor: AppColors.gold,
+                  child: const Icon(Icons.notifications_none_rounded, size: 28),
+                ),
+                onPressed: widget.onOpenBookings,
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: pad,
+          child: Row(
+            children: [
+              Text(
+                profile.isGuest
+                    ? 'Hello there 👋'
+                    : 'Hi, ${profile.displayName.split(' ').first} 👋',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const Spacer(),
+              const Icon(
+                Icons.location_on_rounded,
+                size: 16,
+                color: AppColors.gold,
+              ),
+              const SizedBox(width: 2),
+              Text(
+                _store.usingDemoLocation ? 'Demo location' : 'Near you',
+                style: AppText.muted,
+              ),
+            ],
+          ),
+        ),
+        if (_store.usingDemoLocation && _store.locationNote.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.m + 4,
+              6,
+              AppSpacing.m + 4,
+              0,
             ),
             child: Text(
-              _locationNote,
-              style: const TextStyle(color: AppColors.warning, fontSize: 12.5),
+              _store.locationNote,
+              style: const TextStyle(color: AppColors.warning, fontSize: 12),
             ),
           ),
-        if (widget.profile.isShopkeeper &&
-            !_salons.any((s) => s.ownerId == widget.profile.id))
+        const SizedBox(height: AppSpacing.m),
+        Padding(
+          padding: pad,
+          child: _HeroBanner(onBookNow: () => _openResults()),
+        ),
+        const SizedBox(height: AppSpacing.m),
+        Padding(
+          padding: pad,
+          child: _SearchField(onTap: () => _openResults(search: true)),
+        ),
+        if (profile.isShopkeeper &&
+            !_store.salons.any((s) => s.ownerId == profile.id)) ...[
+          const SizedBox(height: AppSpacing.m),
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.m,
-              AppSpacing.s,
-              AppSpacing.m,
-              0,
-            ),
+            padding: pad,
             child: _SetUpSalonCard(
-              onTap: () => _push(ManageSalonsScreen(profile: widget.profile)),
+              onTap: () => _push(ManageSalonsScreen(profile: profile)),
             ),
           ),
-        if (_myToken != null)
+        ],
+        if (_store.myToken != null) ...[
+          const SizedBox(height: AppSpacing.m),
           Padding(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.m,
-              AppSpacing.s,
-              AppSpacing.m,
-              0,
-            ),
+            padding: pad,
             child: MyTokenCard(
-              token: _myToken!,
+              token: _store.myToken!,
               now: now,
               showSalon: true,
               onTap: () {
-                final salon = _salons
-                    .where((s) => s.id == _myToken!.salonId)
-                    .firstOrNull;
-                if (salon != null) {
-                  _push(SalonDetailPage(salon: salon, profile: widget.profile));
-                }
+                final id = _store.myToken!.salonId;
+                final salon = id == null ? null : _store.byId(id);
+                if (salon != null) _openSalon(salon);
               },
             ),
           ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.m,
-            AppSpacing.s,
-            AppSpacing.m,
-            AppSpacing.s,
-          ),
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: _searchController,
-                  onChanged: (v) => setState(() => _query = v),
-                  decoration: const InputDecoration(
-                    hintText: 'Search salon, parlour or service (e.g. facial)',
-                    prefixIcon: Icon(Icons.search_rounded),
-                    contentPadding: EdgeInsets.zero,
-                  ),
-                ),
-              ),
-              const SizedBox(width: AppSpacing.s),
-              _FilterButton(count: _filters.activeCount, onTap: _openFilters),
-            ],
-          ),
-        ),
+        ],
+        const SizedBox(height: AppSpacing.l - 4),
         SizedBox(
-          height: 42,
+          height: 96,
           child: ListView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.m),
-            children: _quickPills(),
-          ),
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.m,
-            vertical: AppSpacing.s,
-          ),
-          child: Row(
+            padding: pad,
             children: [
-              Expanded(
-                child: Text(
-                  'Showing ${list.length} result${list.length == 1 ? '' : 's'}'
-                  '${_filtersActive || _query.isNotEmpty ? ' of ${_salons.length}' : ' near you'}',
-                  style: const TextStyle(
-                    color: AppColors.textSecondary,
-                    fontWeight: FontWeight.w600,
+              for (final tag in [
+                ServiceTag.haircut,
+                ServiceTag.beard,
+                ServiceTag.shave,
+              ])
+                IconTile(
+                  icon: tag.icon,
+                  label: tag.label,
+                  onTap: () => _openResults(
+                    filters: SalonFilters.none.toggleService(tag),
+                  ),
+                ),
+              IconTile(
+                icon: Icons.workspace_premium_rounded,
+                label: 'Premium',
+                onTap: () => _openResults(
+                  filters: SalonFilters.none.copyWith(
+                    shopType: ShopType.premium,
                   ),
                 ),
               ),
-              Text(
-                'UPDATED ${fmtDateTime(_updatedAt)}',
-                style: AppText.eyebrow,
+              for (final tag in [ServiceTag.hairColor, ServiceTag.facial])
+                IconTile(
+                  icon: tag.icon,
+                  label: tag.label,
+                  onTap: () => _openResults(
+                    filters: SalonFilters.none.toggleService(tag),
+                  ),
+                ),
+              IconTile(
+                icon: Icons.grid_view_rounded,
+                label: 'More',
+                onTap: () => _openResults(openFilters: true),
               ),
             ],
           ),
         ),
-        Expanded(
-          child: RefreshIndicator(
-            color: AppColors.gold,
-            backgroundColor: AppColors.surface,
-            onRefresh: _loadSalons,
-            child: list.isEmpty
-                ? ListView(
-                    children: [
-                      const SizedBox(height: 120),
-                      Center(
-                        child: Text(
-                          _salons.isEmpty
-                              ? 'No salons have been added yet.'
-                              : 'No salons match your search or filters.',
-                          style: const TextStyle(
-                            color: AppColors.textSecondary,
-                          ),
-                        ),
-                      ),
-                      if (_salons.isNotEmpty &&
-                          (_filtersActive || _query.isNotEmpty))
-                        Center(
-                          child: TextButton(
-                            onPressed: () {
-                              _searchController.clear();
-                              _query = '';
-                              _clearFilters();
-                            },
-                            child: const Text('Clear filters'),
-                          ),
-                        ),
-                    ],
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.m,
-                      0,
-                      AppSpacing.m,
-                      AppSpacing.l,
-                    ),
-                    itemCount: list.length,
-                    separatorBuilder: (_, _) =>
-                        const SizedBox(height: AppSpacing.s + 4),
-                    itemBuilder: (_, i) => SalonCard(
-                      salon: list[i],
-                      now: now,
-                      taken: _taken[list[i].id] ?? const {},
-                      onTap: () => _push(
-                        SalonDetailPage(
-                          salon: list[i],
-                          profile: widget.profile,
-                        ),
-                      ),
+        const SizedBox(height: AppSpacing.m),
+        Padding(padding: pad, child: const SectionHeader('Salon Categories')),
+        const SizedBox(height: AppSpacing.s),
+        Padding(
+          padding: pad,
+          child: Row(
+            children: [
+              for (final (i, c) in SalonCategory.values.indexed) ...[
+                if (i > 0) const SizedBox(width: AppSpacing.s),
+                Expanded(
+                  child: _CategoryCard(
+                    category: c,
+                    count: _store.salons.where((s) => s.category == c).length,
+                    onTap: () => _openResults(
+                      filters: SalonFilters.none.copyWith(category: () => c),
                     ),
                   ),
+                ),
+              ],
+            ],
           ),
         ),
+        const SizedBox(height: AppSpacing.l - 4),
+        Padding(
+          padding: pad,
+          child: SectionHeader(
+            'Near You',
+            action: 'See All',
+            onAction: () => _openResults(
+              filters: SalonFilters.none.copyWith(sort: SortBy.nearest),
+            ),
+          ),
+        ),
+        const SizedBox(height: AppSpacing.s),
+        if (near.isEmpty)
+          const Padding(
+            padding: EdgeInsets.all(AppSpacing.l),
+            child: Center(
+              child: Text(
+                'No salons have been added yet.',
+                style: TextStyle(color: AppColors.textSecondary),
+              ),
+            ),
+          )
+        else
+          SizedBox(
+            height: 262,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: pad,
+              itemCount: near.length > 10 ? 10 : near.length,
+              separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.m),
+              itemBuilder: (_, i) => NearYouCard(
+                salon: near[i],
+                now: now,
+                onTap: () => _openSalon(near[i]),
+              ),
+            ),
+          ),
       ],
     );
   }
+}
 
-  /// The row under the search bar: toggles for the common filters plus
-  /// dropdown-style pills that open the full sheet, like the design.
-  List<Widget> _quickPills() {
-    final f = _filters;
-    void toggle(Feature x) => setState(() => _filters = f.toggleFeature(x));
-    final live = f.features.contains(Feature.liveChair);
-    return [
-      _pill(
-        label: 'Live',
-        icon: Icons.sensors_rounded,
-        selected: live,
-        onTap: () => toggle(Feature.liveChair),
-        onClear: live ? () => toggle(Feature.liveChair) : null,
+class _HeroBanner extends StatelessWidget {
+  const _HeroBanner({required this.onBookNow});
+
+  final VoidCallback onBookNow;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 196,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppRadius.card + 2),
+        boxShadow: AppColors.cardShadow,
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF1B1B1F), Color(0xFF2B1A1C), Color(0xFF4A0F16)],
+        ),
       ),
-      _pill(
-        label: f.sort.label,
-        icon: Icons.swap_vert_rounded,
-        selected: f.sort != SortBy.nearest,
-        dropdown: true,
-        onTap: _openFilters,
-      ),
-      _pill(
-        label: f.maxKm == null ? 'Distance' : fmtKm(f.maxKm!),
-        icon: Icons.near_me_rounded,
-        selected: f.maxKm != null,
-        dropdown: true,
-        onTap: _openFilters,
-      ),
-      _pill(
-        label: f.minRating == null ? 'Rating' : fmtRating(f.minRating!),
-        icon: Icons.star_rounded,
-        selected: f.minRating != null,
-        dropdown: true,
-        onTap: _openFilters,
-      ),
-      _pill(
-        label: f.shopType == ShopType.any ? 'Shop type' : f.shopType.label,
-        icon: Icons.storefront_rounded,
-        selected: f.shopType != ShopType.any,
-        dropdown: true,
-        onTap: _openFilters,
-      ),
-      _pill(
-        label: 'Open now',
-        icon: Icons.schedule_rounded,
-        selected: f.features.contains(Feature.openNow),
-        onTap: () => toggle(Feature.openNow),
-      ),
-      _pill(
-        label: 'Wait < 15 min',
-        icon: Icons.timer_outlined,
-        selected: f.features.contains(Feature.lowWait),
-        onTap: () => toggle(Feature.lowWait),
-      ),
-      if (_filtersActive)
-        Padding(
-          padding: const EdgeInsets.only(right: AppSpacing.s),
-          child: ActionChip(
-            avatar: const Icon(
-              Icons.close_rounded,
-              size: 16,
-              color: AppColors.textSecondary,
+      clipBehavior: Clip.antiAlias,
+      child: Stack(
+        children: [
+          Positioned(
+            right: -30,
+            bottom: -34,
+            child: Icon(
+              Icons.content_cut_rounded,
+              size: 190,
+              color: Colors.white.withValues(alpha: 0.07),
             ),
-            label: const Text('Clear all'),
-            labelStyle: const TextStyle(
-              color: AppColors.textSecondary,
-              fontWeight: FontWeight.w600,
-            ),
-            onPressed: _clearFilters,
           ),
-        ),
-    ];
-  }
-
-  Widget _pill({
-    required String label,
-    required IconData icon,
-    required bool selected,
-    required VoidCallback onTap,
-    bool dropdown = false,
-    VoidCallback? onClear,
-  }) {
-    final fg = selected ? AppColors.onGold : AppColors.textPrimary;
-    return Padding(
-      padding: const EdgeInsets.only(right: AppSpacing.s),
-      child: ChoiceChip(
-        avatar: Icon(
-          icon,
-          size: 16,
-          color: selected ? AppColors.onGold : AppColors.textSecondary,
-        ),
-        label: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(label),
-            if (dropdown)
-              Icon(Icons.arrow_drop_down_rounded, size: 18, color: fg),
-            if (onClear != null) ...[
-              const SizedBox(width: 4),
-              GestureDetector(
-                onTap: onClear,
-                child: Icon(Icons.close_rounded, size: 15, color: fg),
+          Positioned(
+            right: 18,
+            top: 18,
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: AppColors.gold.withValues(alpha: 0.18),
+                border: Border.all(
+                  color: AppColors.gold.withValues(alpha: 0.5),
+                ),
               ),
-            ],
-          ],
-        ),
-        selected: selected,
-        showCheckmark: false,
-        labelStyle: TextStyle(color: fg, fontWeight: FontWeight.w600),
-        side: BorderSide(
-          color: selected ? Colors.transparent : AppColors.divider,
-        ),
-        onSelected: (_) => onTap(),
+              child: const Icon(
+                Icons.chair_alt_rounded,
+                color: Colors.white,
+                size: 30,
+              ),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.all(AppSpacing.m + 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 34,
+                  height: 3,
+                  decoration: BoxDecoration(
+                    color: AppColors.gold,
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'Find the Best\nBarber Shops\nNear You',
+                  style: TextStyle(
+                    color: Colors.white,
+                    fontSize: 23,
+                    height: 1.15,
+                    fontWeight: FontWeight.w900,
+                    letterSpacing: -0.4,
+                  ),
+                ),
+                const Spacer(),
+                FilledButton.icon(
+                  onPressed: onBookNow,
+                  iconAlignment: IconAlignment.end,
+                  icon: const Icon(Icons.arrow_forward_rounded, size: 18),
+                  label: const Text('Book Now'),
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 10,
+                    ),
+                    textStyle: const TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }
 }
 
-// ------------------------------- Account menu --------------------------------
+/// Looks like a search box; opens the results screen with the keyboard up.
+class _SearchField extends StatelessWidget {
+  const _SearchField({required this.onTap});
 
-class _AccountMenu extends StatelessWidget {
-  const _AccountMenu({required this.profile, required this.onSelected});
-
-  final Profile profile;
-  final ValueChanged<_MenuAction> onSelected;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final initial = profile.displayName.isEmpty
-        ? '?'
-        : profile.displayName.characters.first.toUpperCase();
-    return PopupMenuButton<_MenuAction>(
-      tooltip: 'Account',
+    return Semantics(
+      button: true,
+      label: 'Search barber shops',
+      child: Material(
+        color: AppColors.surface,
+        shape: const StadiumBorder(side: BorderSide(color: AppColors.divider)),
+        elevation: 1.5,
+        shadowColor: const Color(0x22000000),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: const Padding(
+            padding: EdgeInsets.symmetric(horizontal: 18, vertical: 15),
+            child: Row(
+              children: [
+                Icon(Icons.search_rounded, color: AppColors.textPrimary),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Search barber shops, services or area…',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: AppColors.textSecondary),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _CategoryCard extends StatelessWidget {
+  const _CategoryCard({
+    required this.category,
+    required this.count,
+    required this.onTap,
+  });
+
+  final SalonCategory category;
+  final int count;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = switch (category) {
+      SalonCategory.male => Icons.man_rounded,
+      SalonCategory.female => Icons.woman_rounded,
+      SalonCategory.unisex => Icons.wc_rounded,
+    };
+    return Material(
       color: AppColors.surface,
-      onSelected: onSelected,
-      itemBuilder: (_) => [
-        PopupMenuItem(
-          enabled: false,
+      borderRadius: BorderRadius.circular(16),
+      elevation: 1.5,
+      shadowColor: const Color(0x22000000),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(16),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
           child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Icon(icon, color: AppColors.gold, size: 28),
+              const SizedBox(height: 4),
               Text(
-                profile.displayName,
+                '${category.label} Salon',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
-                  color: AppColors.textPrimary,
                   fontWeight: FontWeight.w700,
+                  fontSize: 12.5,
                 ),
               ),
-              const SizedBox(height: 4),
-              RoleBadge(role: profile.role),
+              Text(
+                '$count nearby',
+                style: const TextStyle(
+                  color: AppColors.textSecondary,
+                  fontSize: 11,
+                ),
+              ),
             ],
           ),
         ),
-        const PopupMenuDivider(),
-        if (profile.isGuest)
-          const PopupMenuItem(
-            value: _MenuAction.signIn,
-            child: ListTile(
-              leading: Icon(Icons.login_rounded, color: AppColors.gold),
-              title: Text('Sign in or create account'),
-              subtitle: Text(
-                'To book, see your bookings or manage a salon',
-                style: TextStyle(fontSize: 12),
+      ),
+    );
+  }
+}
+
+/// The tall photo card in the Home "Near You" row.
+class NearYouCard extends StatelessWidget {
+  const NearYouCard({
+    super.key,
+    required this.salon,
+    required this.now,
+    required this.onTap,
+  });
+
+  final Salon salon;
+  final DateTime now;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final minPrice = salon.minPrice;
+    return SizedBox(
+      width: 250,
+      child: Card(
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(
+                height: 140,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    SalonPhoto(salon: salon, radius: 0),
+                    if (salonIsLive(salon, now))
+                      const Positioned(left: 10, top: 10, child: LiveBadge()),
+                    Positioned(
+                      right: 2,
+                      top: 2,
+                      child: FavoriteButton(salonId: salon.id, onPhoto: true),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ),
-        if (!profile.isGuest)
-          const PopupMenuItem(
-            value: _MenuAction.bookings,
-            child: ListTile(
-              leading: Icon(Icons.event_note_rounded),
-              title: Text('My bookings'),
-            ),
-          ),
-        if (!profile.isGuest && profile.canRunSalons)
-          const PopupMenuItem(
-            value: _MenuAction.dashboard,
-            child: ListTile(
-              leading: Icon(Icons.dashboard_rounded, color: AppColors.gold),
-              title: Text('Staff dashboard'),
-            ),
-          ),
-        if (!profile.isGuest && profile.canManageSalons)
-          PopupMenuItem(
-            value: _MenuAction.manageSalons,
-            child: ListTile(
-              leading: const Icon(Icons.storefront_rounded),
-              title: Text(profile.isAdmin ? 'Manage salons' : 'My salons'),
-            ),
-          ),
-        if (!profile.isGuest && profile.isAdmin)
-          const PopupMenuItem(
-            value: _MenuAction.admin,
-            child: ListTile(
-              leading: Icon(Icons.insights_rounded, color: AppColors.gold),
-              title: Text('Admin dashboard'),
-            ),
-          ),
-        if (!profile.isGuest && profile.isAdmin)
-          const PopupMenuItem(
-            value: _MenuAction.users,
-            child: ListTile(
-              leading: Icon(Icons.admin_panel_settings_rounded),
-              title: Text('Users & roles'),
-            ),
-          ),
-        if (!profile.isGuest) ...[
-          const PopupMenuDivider(),
-          const PopupMenuItem(
-            value: _MenuAction.logout,
-            child: ListTile(
-              leading: Icon(Icons.logout_rounded, color: AppColors.error),
-              title: Text('Log out', style: TextStyle(color: AppColors.error)),
-            ),
-          ),
-        ],
-      ],
-      child: Padding(
-        padding: const EdgeInsets.all(AppSpacing.s),
-        child: CircleAvatar(
-          radius: 16,
-          backgroundColor: AppColors.gold.withValues(alpha: 0.18),
-          child: Text(
-            initial,
-            style: const TextStyle(
-              color: AppColors.gold,
-              fontWeight: FontWeight.w800,
-            ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      salon.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Row(
+                      children: [
+                        Expanded(child: RatingRow(salon: salon, size: 12)),
+                        const Icon(
+                          Icons.location_on_outlined,
+                          size: 14,
+                          color: AppColors.textSecondary,
+                        ),
+                        Text(fmtDistance(salon.distance), style: AppText.muted),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            minPrice == null ? '' : '₹$minPrice onwards',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ),
+                        Flexible(
+                          child: LiveChairsPill(salon: salon, now: now),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ),
       ),
@@ -700,11 +607,7 @@ class _SetUpSalonCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Card(
-    color: AppColors.gold.withValues(alpha: 0.10),
-    shape: RoundedRectangleBorder(
-      borderRadius: BorderRadius.circular(AppRadius.card),
-      side: BorderSide(color: AppColors.gold.withValues(alpha: 0.35)),
-    ),
+    color: AppColors.tint,
     child: ListTile(
       onTap: onTap,
       leading: const Icon(Icons.add_business_rounded, color: AppColors.gold),
@@ -738,7 +641,7 @@ class RoleBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
       decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.15),
+        color: color.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(AppRadius.chip),
       ),
       child: Text(
@@ -753,8 +656,8 @@ class RoleBadge extends StatelessWidget {
   }
 }
 
-class _ErrorView extends StatelessWidget {
-  const _ErrorView({required this.message, required this.onRetry});
+class ErrorView extends StatelessWidget {
+  const ErrorView({super.key, required this.message, required this.onRetry});
 
   final String message;
   final VoidCallback onRetry;
@@ -768,9 +671,9 @@ class _ErrorView extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             const Icon(
-              Icons.cloud_off_rounded,
+              Icons.wifi_off_rounded,
               color: AppColors.textSecondary,
-              size: 40,
+              size: 44,
             ),
             const SizedBox(height: AppSpacing.m),
             Text(
@@ -825,6 +728,7 @@ class WaitBadge extends StatelessWidget {
 
 // -------------------------------- Salon card ---------------------------------
 
+/// A salon in a results list: photo on the left, details on the right.
 class SalonCard extends StatelessWidget {
   const SalonCard({
     super.key,
@@ -841,174 +745,128 @@ class SalonCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final open = salon.isOpen(now);
-    final nextFree = salon
-        .slotsToday(now, taken)
-        .where((s) => !s.taken)
-        .toList();
     final minPrice = salon.minPrice;
+    final offer = salon.offers.where((o) => o.isLive(now)).firstOrNull;
     return Card(
+      clipBehavior: Clip.antiAlias,
       child: InkWell(
-        borderRadius: BorderRadius.circular(AppRadius.card),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.m),
-          child: Column(
+          padding: const EdgeInsets.all(10),
+          child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  BrandMonogram(name: salon.name, size: 50),
-                  const SizedBox(width: AppSpacing.s + 4),
-                  Expanded(
-                    child: Column(
+              SizedBox(
+                width: 108,
+                height: 118,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    SalonPhoto(salon: salon, radius: 12, iconSize: 28),
+                    if (salonIsLive(salon, now))
+                      const Positioned(
+                        left: 6,
+                        top: 6,
+                        child: LiveBadge(small: true),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
-                          salon.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppText.display(18),
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              salon.name,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 15,
+                                height: 1.2,
+                              ),
+                            ),
+                          ),
                         ),
-                        const SizedBox(height: 2),
-                        Text(
-                          salon.type.toUpperCase(),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AppText.eyebrow,
+                        FavoriteButton(salonId: salon.id, size: 21),
+                      ],
+                    ),
+                    RatingRow(salon: salon, size: 12),
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.location_on_outlined,
+                          size: 14,
+                          color: AppColors.textSecondary,
+                        ),
+                        const SizedBox(width: 2),
+                        Flexible(
+                          child: Text(
+                            '${fmtDistance(salon.distance)} · '
+                            '${salon.category.label}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: AppText.muted,
+                          ),
                         ),
                       ],
                     ),
-                  ),
-                  const SizedBox(width: AppSpacing.s),
-                  WaitBadge(salon: salon, now: now),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.s + 4),
-              Wrap(
-                spacing: AppSpacing.m,
-                runSpacing: AppSpacing.xs,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.star_rounded,
-                        size: 16,
-                        color: AppColors.gold,
-                      ),
-                      const SizedBox(width: 3),
+                    if (minPrice != null) ...[
+                      const SizedBox(height: 4),
                       Text(
-                        salon.reviews == 0
-                            ? 'New'
-                            : '${salon.rating} (${salon.reviews})',
-                        style: const TextStyle(fontSize: 13),
+                        '₹$minPrice onwards',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 14,
+                        ),
                       ),
                     ],
-                  ),
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(
-                        Icons.near_me_rounded,
-                        size: 15,
-                        color: AppColors.textSecondary,
-                      ),
-                      const SizedBox(width: 3),
-                      Text(
-                        fmtDistance(salon.distance),
-                        style: const TextStyle(fontSize: 13),
+                    if (offer != null) ...[
+                      const SizedBox(height: 3),
+                      Row(
+                        children: [
+                          const Icon(
+                            Icons.local_offer_rounded,
+                            size: 13,
+                            color: AppColors.success,
+                          ),
+                          const SizedBox(width: 3),
+                          Flexible(
+                            child: Text(
+                              '${offer.headline} · ${offer.title}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                color: AppColors.success,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
-                  ),
-                  if (minPrice != null)
-                    Text(
-                      'From ₹$minPrice',
-                      style: const TextStyle(
-                        fontSize: 13,
-                        color: AppColors.blush,
-                        fontWeight: FontWeight.w600,
-                      ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 4,
+                      children: [
+                        LiveChairsPill(salon: salon, now: now),
+                        WaitBadge(salon: salon, now: now),
+                      ],
                     ),
-                ],
-              ),
-              if (open && salon.chairs.isNotEmpty) ...[
-                const SizedBox(height: AppSpacing.xs + 2),
-                ChairSummary(salon: salon),
-              ],
-              Divider(height: AppSpacing.l, color: AppColors.divider),
-              Text(
-                salon.address,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  color: AppColors.textSecondary,
-                  fontSize: 13,
+                  ],
                 ),
               ),
-              const SizedBox(height: AppSpacing.xs + 2),
-              Row(
-                children: [
-                  Icon(
-                    Icons.schedule,
-                    size: 14,
-                    color: open ? AppColors.success : AppColors.error,
-                  ),
-                  const SizedBox(width: 4),
-                  Expanded(
-                    child: Text(
-                      open
-                          ? 'Open until ${fmtMinutes(salon.closeMin)}'
-                                '${nextFree.isNotEmpty ? ' • next free slot ${fmtDateTime(nextFree.first.start)}' : ' • no free slots today'}'
-                          : 'Closed • opens ${fmtMinutes(salon.openMin)}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 12.5,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
             ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Square "tune" button beside the search bar with a badge showing how many
-/// filters are on.
-class _FilterButton extends StatelessWidget {
-  const _FilterButton({required this.count, required this.onTap});
-
-  final int count;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    final active = count > 0;
-    return Badge(
-      isLabelVisible: active,
-      label: Text('$count'),
-      backgroundColor: AppColors.error,
-      child: Material(
-        color: active ? AppColors.gold : AppColors.card,
-        borderRadius: BorderRadius.circular(AppRadius.button),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(AppRadius.button),
-          onTap: onTap,
-          child: SizedBox(
-            width: 48,
-            height: 48,
-            child: Icon(
-              Icons.tune_rounded,
-              color: active ? AppColors.onGold : AppColors.textPrimary,
-            ),
           ),
         ),
       ),

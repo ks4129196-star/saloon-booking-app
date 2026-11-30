@@ -818,6 +818,7 @@ class _AppointmentRow extends StatelessWidget {
   final Booking booking;
   final DateTime now;
   final bool highlight;
+
   /// Null for staff: only the owner or an admin cancels appointments.
   final VoidCallback? onCancel;
 
@@ -950,17 +951,17 @@ class _AppointmentRow extends StatelessWidget {
               if (onCancel != null)
                 const PopupMenuItem(
                   value: 'cancel',
-                child: ListTile(
-                  leading: Icon(
-                    Icons.event_busy_rounded,
-                    color: AppColors.error,
-                  ),
-                  title: Text(
-                    'Cancel appointment',
-                    style: TextStyle(color: AppColors.error),
+                  child: ListTile(
+                    leading: Icon(
+                      Icons.event_busy_rounded,
+                      color: AppColors.error,
+                    ),
+                    title: Text(
+                      'Cancel appointment',
+                      style: TextStyle(color: AppColors.error),
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
         ],

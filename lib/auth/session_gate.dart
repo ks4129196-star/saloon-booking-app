@@ -5,7 +5,7 @@ import '../core/realtime.dart';
 import '../core/theme.dart';
 import '../data/salon_repository.dart';
 import '../models/profile.dart';
-import '../salons/home_screen.dart';
+import '../shell/app_shell.dart';
 import 'auth_api.dart';
 import 'auth_screen.dart';
 
@@ -94,7 +94,7 @@ class _SessionGateState extends State<SessionGate> {
       );
     }
     if (_userId == null) {
-      return HomeScreen(
+      return AppShell(
         key: const ValueKey('guest'),
         profile: guestProfile,
         onReloadProfile: () async {},
@@ -103,7 +103,7 @@ class _SessionGateState extends State<SessionGate> {
 
     final profile = _profile;
     if (profile != null && profile.id == _userId) {
-      return HomeScreen(
+      return AppShell(
         key: ValueKey(profile.id),
         profile: profile,
         onReloadProfile: _loadProfile,
@@ -161,7 +161,10 @@ Future<void> showSignIn(BuildContext context) => Navigator.of(context).push(
             child: Builder(
               builder: (context) => IconButton(
                 tooltip: 'Close',
-                icon: const Icon(Icons.close_rounded, color: Colors.white),
+                icon: const Icon(
+                  Icons.close_rounded,
+                  color: AppColors.textPrimary,
+                ),
                 onPressed: () => Navigator.of(context).pop(),
               ),
             ),
