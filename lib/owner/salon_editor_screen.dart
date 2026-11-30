@@ -102,7 +102,7 @@ class _SalonEditorScreenState extends State<SalonEditorScreen> {
     }
 
     return DefaultTabController(
-      length: 4,
+      length: 5,
       child: Scaffold(
         appBar: AppBar(
           title: Text(salon.name),
@@ -132,6 +132,7 @@ class _SalonEditorScreenState extends State<SalonEditorScreen> {
               Tab(text: 'Chairs'),
               Tab(text: 'Services'),
               Tab(text: 'Bookings'),
+              Tab(text: 'Staff'),
             ],
           ),
         ),
@@ -148,6 +149,7 @@ class _SalonEditorScreenState extends State<SalonEditorScreen> {
               _ChairsTab(salon: salon, onChanged: _reload),
               _ServicesTab(salon: salon, onChanged: _reload),
               _BookingsTab(salon: salon),
+              _StaffTab(salon: salon),
             ],
           ),
         ),
@@ -538,7 +540,7 @@ class _DetailsTabState extends State<_DetailsTab>
                       height: 20,
                       child: CircularProgressIndicator(
                         strokeWidth: 2,
-                        color: Colors.black,
+                        color: AppColors.onGold,
                       ),
                     )
                   : Text(_isNew ? 'Create salon' : 'Save changes'),
@@ -741,7 +743,7 @@ class _ChairsTabState extends State<_ChairsTab> {
       backgroundColor: Colors.transparent,
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: AppColors.gold,
-        foregroundColor: Colors.black,
+        foregroundColor: AppColors.onGold,
         onPressed: _adding ? null : _add,
         icon: _adding
             ? const SizedBox(
@@ -749,7 +751,7 @@ class _ChairsTabState extends State<_ChairsTab> {
                 height: 18,
                 child: CircularProgressIndicator(
                   strokeWidth: 2,
-                  color: Colors.black,
+                  color: AppColors.onGold,
                 ),
               )
             : const Icon(Icons.add),
@@ -1017,7 +1019,7 @@ class _ServicesTab extends StatelessWidget {
       backgroundColor: Colors.transparent,
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: AppColors.gold,
-        foregroundColor: Colors.black,
+        foregroundColor: AppColors.onGold,
         onPressed: () => _edit(context),
         icon: const Icon(Icons.add),
         label: const Text('Add service'),
@@ -1323,4 +1325,244 @@ class _BookingsTabState extends State<_BookingsTab> {
       ),
     );
   }
+}
+
+// ---------------------------------- Staff ------------------------------------
+
+/// The people who work at the salon. Staff open the Staff dashboard to run
+/// the queue and set chair status, but cannot change the salon, prices,
+/// hours or chairs.
+class _StaffTab extends StatefulWidget {
+  const _StaffTab({required this.salon});
+
+  final Salon salon;
+
+  @override
+  State<_StaffTab> createState() => _StaffTabState();
+}
+
+class _StaffTabState extends State<_StaffTab> {
+  final _repository = SalonRepository();
+  List<StaffMember>? _staff;
+  String? _error;
+  bool _adding = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final staff = await _repository.fetchStaff(widget.salon.id);
+      if (!mounted) return;
+      setState(() {
+        _staff = staff;
+        _error = null;
+      });
+    } on RepositoryException catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    }
+  }
+
+  Future<void> _add() async {
+    final email = await showDialog<String>(
+      context: context,
+      builder: (_) => const _AddStaffDialog(),
+    );
+    if (email == null || !mounted) return;
+    setState(() => _adding = true);
+    try {
+      final member = await _repository.addStaff(widget.salon.id, email);
+      if (!mounted) return;
+      showAppMessage(
+        context,
+        '${member.displayName} can now run the queue from the Staff '
+        'dashboard.',
+      );
+      await _load();
+    } on RepositoryException catch (error) {
+      if (mounted) showAppMessage(context, error.message);
+    } finally {
+      if (mounted) setState(() => _adding = false);
+    }
+  }
+
+  Future<void> _remove(StaffMember member) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surface,
+        title: Text('Remove ${member.displayName}?'),
+        content: const Text(
+          'They will no longer be able to run the queue or chairs here.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    try {
+      await _repository.removeStaff(widget.salon.id, member.userId);
+      await _load();
+    } on RepositoryException catch (error) {
+      if (mounted) showAppMessage(context, error.message);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final staff = _staff;
+    return Scaffold(
+      backgroundColor: Colors.transparent,
+      floatingActionButton: FloatingActionButton.extended(
+        backgroundColor: AppColors.gold,
+        foregroundColor: AppColors.onGold,
+        onPressed: _adding ? null : _add,
+        icon: _adding
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: AppColors.onGold,
+                ),
+              )
+            : const Icon(Icons.person_add_alt_1_rounded),
+        label: const Text('Add staff'),
+      ),
+      body: RefreshIndicator(
+        color: AppColors.gold,
+        onRefresh: _load,
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.m,
+            AppSpacing.m,
+            AppSpacing.m,
+            96,
+          ),
+          children: [
+            const Text(
+              'Staff start and complete services, add walk-ins and set chair '
+              'status from the Staff dashboard. They cannot change prices, '
+              'hours or chairs, or cancel appointments.',
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 12.5),
+            ),
+            const SizedBox(height: AppSpacing.m),
+            if (_error != null && staff == null)
+              Text(_error!, style: const TextStyle(color: AppColors.error))
+            else if (staff == null)
+              const Center(
+                child: CircularProgressIndicator(color: AppColors.gold),
+              )
+            else if (staff.isEmpty)
+              const Padding(
+                padding: EdgeInsets.only(top: AppSpacing.l),
+                child: Text(
+                  'No staff yet. Ask each stylist to sign up in the app as a '
+                  'customer, then add them here by email.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: AppColors.textSecondary),
+                ),
+              )
+            else
+              for (final member in staff)
+                Card(
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: AppColors.success.withValues(
+                        alpha: 0.15,
+                      ),
+                      child: const Icon(
+                        Icons.badge_rounded,
+                        color: AppColors.success,
+                      ),
+                    ),
+                    title: Text(member.displayName),
+                    subtitle: Text(
+                      member.email,
+                      style: const TextStyle(color: AppColors.textSecondary),
+                    ),
+                    trailing: IconButton(
+                      tooltip: 'Remove',
+                      icon: const Icon(
+                        Icons.person_remove_rounded,
+                        color: AppColors.error,
+                      ),
+                      onPressed: () => _remove(member),
+                    ),
+                  ),
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _AddStaffDialog extends StatefulWidget {
+  const _AddStaffDialog();
+
+  @override
+  State<_AddStaffDialog> createState() => _AddStaffDialogState();
+}
+
+class _AddStaffDialogState extends State<_AddStaffDialog> {
+  final _controller = TextEditingController();
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final email = _controller.text.trim().toLowerCase();
+    if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)) {
+      setState(() => _error = 'Enter a valid email address.');
+      return;
+    }
+    Navigator.pop(context, email);
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+    backgroundColor: AppColors.surface,
+    title: const Text('Add staff'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'The email they signed up with. They need an account first.',
+          style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+        ),
+        const SizedBox(height: AppSpacing.m),
+        TextField(
+          controller: _controller,
+          autofocus: true,
+          keyboardType: TextInputType.emailAddress,
+          decoration: InputDecoration(labelText: 'Email', errorText: _error),
+          onSubmitted: (_) => _submit(),
+        ),
+      ],
+    ),
+    actions: [
+      TextButton(
+        onPressed: () => Navigator.pop(context),
+        child: const Text('Cancel'),
+      ),
+      ElevatedButton(onPressed: _submit, child: const Text('Add')),
+    ],
+  );
 }

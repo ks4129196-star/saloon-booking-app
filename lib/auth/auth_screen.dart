@@ -2,15 +2,16 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../core/theme.dart';
 import 'auth_api.dart';
 
 enum _AuthMode { login, register }
 
-const _ink = Color(0xFF0E0E10);
-const _panel = Color(0xFF17171A);
-const _gold = Color(0xFFD4AF37);
-const _muted = Color(0xFF9A9AA2);
-const _line = Color(0xFF34343A);
+const _ink = AppColors.bg;
+const _panel = AppColors.surface;
+const _gold = AppColors.gold;
+const _muted = AppColors.textSecondary;
+const _line = AppColors.divider;
 
 /// Sign-up (as a customer or a shopkeeper) and login.
 class AuthScreen extends StatefulWidget {
@@ -681,11 +682,11 @@ class _AuthScreenState extends State<AuthScreen> {
       ),
       errorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(13),
-        borderSide: const BorderSide(color: Color(0xFFE5484D)),
+        borderSide: const BorderSide(color: AppColors.error),
       ),
       focusedErrorBorder: OutlineInputBorder(
         borderRadius: BorderRadius.circular(13),
-        borderSide: const BorderSide(color: Color(0xFFE5484D)),
+        borderSide: const BorderSide(color: AppColors.error),
       ),
     );
   }

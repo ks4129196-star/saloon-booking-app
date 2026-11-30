@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { canManageSalon, currentUser, requireAuth } from '../auth/rbac.js';
+import { canRunSalon, currentUser, requireAuth } from '../auth/rbac.js';
 import { prisma } from '../db.js';
 import { TokenStatus } from '../generated/prisma/enums.js';
 import { forbidden, notFound } from '../lib/errors.js';
@@ -89,7 +89,7 @@ salonQueueRouter.post('/', requireAuth, async (req, res) => {
 /** Staff add someone who walked in without the app. */
 salonQueueRouter.post('/walk-in', requireAuth, async (req, res) => {
   const salon = await loadSalon(salonId(req));
-  if (!canManageSalon(currentUser(req), salon)) throw forbidden();
+  if (!(await canRunSalon(currentUser(req), salon))) throw forbidden();
   const body = walkInBody.parse(req.body);
   const token = await joinQueue(salon.id, null, {
     serviceIds: body.service_ids,
@@ -103,7 +103,7 @@ salonQueueRouter.post('/walk-in', requireAuth, async (req, res) => {
 /** Today's tokens with names, for the salon's staff. */
 salonQueueRouter.get('/manage', requireAuth, async (req, res) => {
   const salon = await loadSalon(salonId(req));
-  if (!canManageSalon(currentUser(req), salon)) throw forbidden();
+  if (!(await canRunSalon(currentUser(req), salon))) throw forbidden();
   const live = await loadLiveOne(salon);
   const tokens = await prisma.queueToken.findMany({
     where: { salonId: salon.id, day: live.day },

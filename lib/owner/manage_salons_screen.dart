@@ -74,7 +74,7 @@ class _ManageSalonsScreenState extends State<ManageSalonsScreen> {
       ),
       floatingActionButton: FloatingActionButton.extended(
         backgroundColor: AppColors.gold,
-        foregroundColor: Colors.black,
+        foregroundColor: AppColors.onGold,
         onPressed: () => _openEditor(),
         icon: const Icon(Icons.add_business_rounded),
         label: const Text('Add salon'),

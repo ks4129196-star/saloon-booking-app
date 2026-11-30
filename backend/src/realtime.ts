@@ -10,7 +10,7 @@ import type { Server as HttpServer } from 'node:http';
 
 import { Server } from 'socket.io';
 
-import { canManageSalon } from './auth/rbac.js';
+import { canRunSalon } from './auth/rbac.js';
 import { verifyAccessToken } from './auth/tokens.js';
 import { prisma } from './db.js';
 import type { Booking, Chair, QueueToken, Salon, Service } from './generated/prisma/client.js';
@@ -60,7 +60,7 @@ export function attachRealtime(server: HttpServer): Server {
         prisma.user.findUnique({ where: { id: userId } }),
         Number.isInteger(id) ? prisma.salon.findUnique({ where: { id } }) : null,
       ]);
-      const allowed = Boolean(user && salon && canManageSalon(user, salon));
+      const allowed = Boolean(user && salon && (await canRunSalon(user, salon)));
       if (allowed) socket.join(staffRoom(id));
       if (typeof ack === 'function') ack(allowed);
     });

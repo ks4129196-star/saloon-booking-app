@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { canManageSalon, currentUser, requireAuth } from '../auth/rbac.js';
+import { canRunSalon, currentUser, requireAuth } from '../auth/rbac.js';
 import { config } from '../config.js';
 import { prisma } from '../db.js';
 import { PaymentMethod } from '../generated/prisma/enums.js';
@@ -121,7 +121,7 @@ bookingsRouter.post('/:id/cancel', requireAuth, async (req, res) => {
   res.json(bookingJson(await cancelBooking(currentUser(req), id.data)));
 });
 
-/** A salon's bookings from [from] (until [to]). Owner of that salon or admin. */
+/** A salon's bookings from [from] (until [to]). Its owner, its staff or an admin. */
 export const salonBookingsRouter = Router({ mergeParams: true });
 salonBookingsRouter.use(requireAuth);
 
@@ -129,7 +129,7 @@ salonBookingsRouter.get('/', async (req, res) => {
   const salonId = Number((req.params as { id?: string }).id);
   const salon = Number.isInteger(salonId) ? await prisma.salon.findUnique({ where: { id: salonId } }) : null;
   if (!salon) throw notFound('This salon no longer exists.');
-  if (!canManageSalon(currentUser(req), salon)) throw forbidden();
+  if (!(await canRunSalon(currentUser(req), salon))) throw forbidden();
 
   const query = since.parse(req.query);
   const bookings = await prisma.booking.findMany({

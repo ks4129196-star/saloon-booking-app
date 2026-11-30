@@ -1,24 +1,48 @@
 import 'package:flutter/material.dart';
 
 // ----------------------------- Design tokens ---------------------------------
+//
+// A luxury salon & parlour look: deep espresso-plum surfaces, a rose-gold
+// accent, soft blush highlights and serif display headings.
 
 class AppColors {
-  static const bg = Color(0xFF0E0E10);
-  static const surface = Color(0xFF17171A);
-  static const card = Color(0xFF1F1F24);
-  static const gold = Color(0xFFD4AF37);
-  static const error = Color(0xFFE5484D);
-  static const success = Color(0xFF3DD68C);
-  static const warning = Color(0xFFF5A524);
-  static const info = Color(0xFF6CB4F5);
-  static const textPrimary = Color(0xFFF2F2F3);
-  static const textSecondary = Color(0xFF9A9AA2);
-  static const divider = Color(0xFF2C2C33);
+  static const bg = Color(0xFF110D0F);
+  static const surface = Color(0xFF1A1417);
+  static const card = Color(0xFF231B1F);
+  static const cardHigh = Color(0xFF2D2328);
+
+  /// The brand accent (rose gold). Kept as `gold` so every screen shares it.
+  static const gold = Color(0xFFE3B48F);
+  static const goldDeep = Color(0xFFB9805F);
+  static const blush = Color(0xFFF4D8CB);
+  static const onGold = Color(0xFF2B1810);
+
+  static const error = Color(0xFFF0767E);
+  static const success = Color(0xFF62D2A2);
+  static const warning = Color(0xFFF2B863);
+  static const info = Color(0xFF94BCF2);
+  static const textPrimary = Color(0xFFF8F1EC);
+  static const textSecondary = Color(0xFFAE9EA5);
+  static const divider = Color(0xFF3A2E34);
+
+  /// Rose-gold sheen for primary highlights (token numbers, monograms).
+  static const brandGradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [Color(0xFFF4D2B8), gold, goldDeep],
+  );
+
+  /// Soft plum wash for hero panels.
+  static const heroGradient = LinearGradient(
+    begin: Alignment.topLeft,
+    end: Alignment.bottomRight,
+    colors: [Color(0xFF3A2430), Color(0xFF241A20), Color(0xFF1A1417)],
+  );
 }
 
 class AppRadius {
-  static const double card = 16;
-  static const double button = 12;
+  static const double card = 20;
+  static const double button = 14;
   static const double chip = 20;
 }
 
@@ -27,58 +51,248 @@ class AppSpacing {
   static const double s = 8;
   static const double m = 16;
   static const double l = 24;
+  static const double xl = 32;
+}
+
+/// Serif display type for titles, prices and token numbers.
+class AppText {
+  static const _serif = 'Georgia';
+  static const _serifFallback = ['Noto Serif', 'serif', 'Times New Roman'];
+
+  static TextStyle display(
+    double size, {
+    Color color = AppColors.textPrimary,
+    FontWeight weight = FontWeight.w700,
+  }) => TextStyle(
+    fontFamily: _serif,
+    fontFamilyFallback: _serifFallback,
+    fontSize: size,
+    fontWeight: weight,
+    color: color,
+    letterSpacing: 0.2,
+    height: 1.2,
+  );
+
+  /// Small uppercase label, e.g. "RIGHT NOW".
+  static const eyebrow = TextStyle(
+    color: AppColors.gold,
+    fontSize: 11,
+    fontWeight: FontWeight.w700,
+    letterSpacing: 1.4,
+  );
+
+  static const muted = TextStyle(
+    color: AppColors.textSecondary,
+    fontSize: 12.5,
+  );
 }
 
 ThemeData buildAppTheme() {
-  return ThemeData(
-    brightness: Brightness.dark,
-    useMaterial3: true,
+  final base = ThemeData(brightness: Brightness.dark, useMaterial3: true);
+  final roundedButton = RoundedRectangleBorder(
+    borderRadius: BorderRadius.circular(AppRadius.button),
+  );
+  return base.copyWith(
     scaffoldBackgroundColor: AppColors.bg,
     colorScheme: const ColorScheme.dark(
       primary: AppColors.gold,
-      onPrimary: Colors.black,
+      onPrimary: AppColors.onGold,
+      secondary: AppColors.blush,
+      onSecondary: AppColors.onGold,
       surface: AppColors.surface,
+      onSurface: AppColors.textPrimary,
+      surfaceContainerHighest: AppColors.cardHigh,
+      outline: AppColors.divider,
+      outlineVariant: AppColors.divider,
       error: AppColors.error,
     ),
-    appBarTheme: const AppBarTheme(
+    dividerTheme: const DividerThemeData(color: AppColors.divider, space: 1),
+    appBarTheme: AppBarTheme(
       backgroundColor: AppColors.bg,
+      surfaceTintColor: Colors.transparent,
+      foregroundColor: AppColors.textPrimary,
       elevation: 0,
+      scrolledUnderElevation: 0,
       centerTitle: false,
-      titleTextStyle: TextStyle(
-        color: AppColors.textPrimary,
-        fontSize: 20,
-        fontWeight: FontWeight.w700,
-      ),
+      titleTextStyle: AppText.display(21),
     ),
     cardTheme: CardThemeData(
       color: AppColors.card,
+      surfaceTintColor: Colors.transparent,
       elevation: 0,
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadius.card),
+        side: BorderSide(color: AppColors.divider.withValues(alpha: 0.6)),
       ),
     ),
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
         backgroundColor: AppColors.gold,
-        foregroundColor: Colors.black,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.button),
+        foregroundColor: AppColors.onGold,
+        disabledBackgroundColor: AppColors.cardHigh,
+        disabledForegroundColor: AppColors.textSecondary,
+        elevation: 0,
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        textStyle: const TextStyle(
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.3,
+        ),
+        shape: roundedButton,
+      ),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        backgroundColor: AppColors.gold,
+        foregroundColor: AppColors.onGold,
+        shape: roundedButton,
+      ),
+    ),
+    outlinedButtonTheme: OutlinedButtonThemeData(
+      style: OutlinedButton.styleFrom(
+        foregroundColor: AppColors.gold,
+        side: const BorderSide(color: AppColors.goldDeep),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
+        textStyle: const TextStyle(fontWeight: FontWeight.w600),
+        shape: roundedButton,
+      ),
+    ),
+    textButtonTheme: TextButtonThemeData(
+      style: TextButton.styleFrom(
+        foregroundColor: AppColors.gold,
+        textStyle: const TextStyle(fontWeight: FontWeight.w600),
+        shape: roundedButton,
+      ),
+    ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: ButtonStyle(
+        shape: WidgetStatePropertyAll(roundedButton),
+        side: const WidgetStatePropertyAll(
+          BorderSide(color: AppColors.divider),
+        ),
+        backgroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? AppColors.gold.withValues(alpha: 0.18)
+              : AppColors.surface,
+        ),
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.selected)
+              ? AppColors.gold
+              : AppColors.textSecondary,
         ),
       ),
+    ),
+    chipTheme: ChipThemeData(
+      backgroundColor: AppColors.card,
+      selectedColor: AppColors.gold,
+      disabledColor: AppColors.surface,
+      side: const BorderSide(color: AppColors.divider),
+      labelStyle: const TextStyle(
+        color: AppColors.textPrimary,
+        fontWeight: FontWeight.w600,
+      ),
+      secondaryLabelStyle: const TextStyle(
+        color: AppColors.onGold,
+        fontWeight: FontWeight.w700,
+      ),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.chip),
+      ),
+    ),
+    checkboxTheme: CheckboxThemeData(
+      fillColor: WidgetStateProperty.resolveWith(
+        (states) =>
+            states.contains(WidgetState.selected) ? AppColors.gold : null,
+      ),
+      checkColor: const WidgetStatePropertyAll(AppColors.onGold),
+      side: const BorderSide(color: AppColors.textSecondary, width: 1.5),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(5)),
     ),
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: AppColors.surface,
+      labelStyle: const TextStyle(color: AppColors.textSecondary),
+      floatingLabelStyle: const TextStyle(color: AppColors.gold),
+      hintStyle: TextStyle(
+        color: AppColors.textSecondary.withValues(alpha: 0.7),
+      ),
+      helperStyle: const TextStyle(color: AppColors.textSecondary),
+      prefixIconColor: AppColors.textSecondary,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(AppRadius.button),
-        borderSide: BorderSide.none,
+        borderSide: const BorderSide(color: AppColors.divider),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppRadius.button),
+        borderSide: const BorderSide(color: AppColors.divider),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppRadius.button),
+        borderSide: const BorderSide(color: AppColors.gold, width: 1.4),
+      ),
+      errorBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(AppRadius.button),
+        borderSide: const BorderSide(color: AppColors.error),
       ),
     ),
-    textTheme: const TextTheme(
-      bodyMedium: TextStyle(color: AppColors.textPrimary),
-      bodySmall: TextStyle(color: AppColors.textSecondary),
+    dialogTheme: DialogThemeData(
+      backgroundColor: AppColors.surface,
+      surfaceTintColor: Colors.transparent,
+      titleTextStyle: AppText.display(20),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.card + 4),
+        side: const BorderSide(color: AppColors.divider),
+      ),
     ),
+    bottomSheetTheme: const BottomSheetThemeData(
+      backgroundColor: AppColors.surface,
+      surfaceTintColor: Colors.transparent,
+      showDragHandle: true,
+      dragHandleColor: AppColors.divider,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(28)),
+      ),
+    ),
+    popupMenuTheme: PopupMenuThemeData(
+      color: AppColors.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.button),
+        side: const BorderSide(color: AppColors.divider),
+      ),
+    ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      backgroundColor: AppColors.cardHigh,
+      contentTextStyle: const TextStyle(color: AppColors.textPrimary),
+      actionTextColor: AppColors.gold,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.button),
+      ),
+    ),
+    progressIndicatorTheme: const ProgressIndicatorThemeData(
+      color: AppColors.gold,
+    ),
+    listTileTheme: const ListTileThemeData(
+      iconColor: AppColors.textSecondary,
+      textColor: AppColors.textPrimary,
+    ),
+    datePickerTheme: DatePickerThemeData(
+      backgroundColor: AppColors.surface,
+      surfaceTintColor: Colors.transparent,
+      headerBackgroundColor: AppColors.card,
+      headerForegroundColor: AppColors.textPrimary,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.card + 4),
+      ),
+    ),
+    textTheme: base.textTheme
+        .apply(
+          bodyColor: AppColors.textPrimary,
+          displayColor: AppColors.textPrimary,
+        )
+        .copyWith(bodySmall: const TextStyle(color: AppColors.textSecondary)),
   );
 }
 
@@ -95,9 +309,27 @@ String fmtMinutes(int minutesFromMidnight) {
 String fmtDateTime(DateTime t) => fmtMinutes(t.hour * 60 + t.minute);
 
 const _months = [
-  'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
-  'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+  'Jan',
+  'Feb',
+  'Mar',
+  'Apr',
+  'May',
+  'Jun',
+  'Jul',
+  'Aug',
+  'Sep',
+  'Oct',
+  'Nov',
+  'Dec',
 ];
+
+const _weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+
+/// "Jan".."Dec".
+String fmtMonth(DateTime t) => _months[t.month - 1];
+
+/// "Mon".."Sun".
+String fmtWeekday(DateTime t) => _weekdays[t.weekday - 1];
 
 /// "Today", "Tomorrow" or e.g. "Mon 18 Nov".
 String fmtDay(DateTime t, DateTime now) {
@@ -107,8 +339,7 @@ String fmtDay(DateTime t, DateTime now) {
   if (diff == 0) return 'Today';
   if (diff == 1) return 'Tomorrow';
   if (diff == -1) return 'Yesterday';
-  const weekdays = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
-  return '${weekdays[t.weekday - 1]} ${t.day} ${_months[t.month - 1]}';
+  return '${fmtWeekday(t)} ${t.day} ${fmtMonth(t)}';
 }
 
 String fmtDistance(double meters) => meters < 1000

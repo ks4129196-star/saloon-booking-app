@@ -20,6 +20,7 @@ datasource db {
 enum Role {
   customer
   owner
+  staff // works at one or more salons (SalonStaff); runs the queue only
   admin
 }
 
@@ -60,6 +61,7 @@ model User {
   queueTokens   QueueToken[]
   emailCodes    EmailCode[]
   refreshTokens RefreshToken[]
+  staffAt       SalonStaff[]
 
   @@map("users")
 }
@@ -117,9 +119,25 @@ model Salon {
   bookings Booking[]
   chairs   Chair[]
   tokens   QueueToken[]
+  staffers SalonStaff[]
 
   @@index([ownerId])
   @@map("salons")
+}
+
+/// A staff member working at a salon. Staff run the queue and set chair
+/// status there, but cannot change the salon, its prices, hours or chairs.
+model SalonStaff {
+  salonId   Int      @map("salon_id")
+  userId    String   @map("user_id") @db.Uuid
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  salon Salon @relation(fields: [salonId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([salonId, userId])
+  @@index([userId])
+  @@map("salon_staff")
 }
 
 enum ChairStatus {

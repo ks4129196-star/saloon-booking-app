@@ -7,6 +7,7 @@ import '../bookings/booking_form_screen.dart' show bookingDays;
 import '../bookings/my_bookings_screen.dart' show confirmCancelBooking;
 import '../core/realtime.dart';
 import '../core/theme.dart';
+import '../core/ui.dart';
 import '../data/salon_repository.dart';
 import '../models/profile.dart';
 import '../models/salon.dart';
@@ -188,10 +189,7 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
               padding: const EdgeInsets.all(AppSpacing.m),
               child: Text(
                 '$title ${token.label} ${token.callName}',
-                style: const TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
-                ),
+                style: AppText.display(18),
               ),
             ),
             for (final chair in _chairs)
@@ -272,6 +270,9 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
     }
   }
 
+  /// Staff run the day but cannot cancel customers' appointments.
+  bool get _canCancel => widget.profile.role != AppRole.staff;
+
   Future<void> _cancel(Booking booking) async {
     final ok = await confirmCancelBooking(context, booking);
     if (!ok || !mounted) return;
@@ -306,13 +307,7 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text('Staff dashboard'),
-            Text(
-              _salon.name,
-              style: const TextStyle(
-                color: AppColors.textSecondary,
-                fontSize: 12.5,
-              ),
-            ),
+            Text(_salon.name.toUpperCase(), style: AppText.eyebrow),
           ],
         ),
         actions: [
@@ -389,7 +384,7 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
                     isToday: _isToday,
                     saving: _pending.containsKey(chair.id),
                     onStatus: (status) => _setStatus(chair, status),
-                    onCancel: _cancel,
+                    onCancel: _canCancel ? _cancel : null,
                     serving: _isToday
                         ? _queue?.nowServing
                               .where((t) => t.chairId == chair.id)
@@ -401,7 +396,7 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
                   _UnassignedPanel(
                     bookings: unassigned,
                     now: now,
-                    onCancel: _cancel,
+                    onCancel: _canCancel ? _cancel : null,
                   ),
               ],
             ],
@@ -426,42 +421,52 @@ class _DayBar extends StatelessWidget {
     final first = DateTime(today.year, today.month, today.day - 7);
     final last = DateTime(today.year, today.month, today.day + bookingDays - 1);
     DateTime shift(int days) => DateTime(day.year, day.month, day.day + days);
-    return Row(
-      children: [
-        IconButton(
-          tooltip: 'Previous day',
-          onPressed: shift(-1).isBefore(first) ? null : () => onPick(shift(-1)),
-          icon: const Icon(Icons.chevron_left_rounded),
-        ),
-        Expanded(
-          child: TextButton.icon(
-            onPressed: () async {
-              final picked = await showDatePicker(
-                context: context,
-                initialDate: day,
-                firstDate: first,
-                lastDate: last,
-              );
-              if (picked != null) onPick(picked);
-            },
-            icon: const Icon(Icons.calendar_today_rounded, size: 16),
-            label: Text(
-              fmtDay(day, DateTime.now()),
-              style: const TextStyle(fontWeight: FontWeight.w700),
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+      decoration: BoxDecoration(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(AppRadius.card),
+        border: Border.all(color: AppColors.divider.withValues(alpha: 0.6)),
+      ),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: 'Previous day',
+            onPressed: shift(-1).isBefore(first)
+                ? null
+                : () => onPick(shift(-1)),
+            icon: const Icon(Icons.chevron_left_rounded),
+          ),
+          Expanded(
+            child: TextButton.icon(
+              onPressed: () async {
+                final picked = await showDatePicker(
+                  context: context,
+                  initialDate: day,
+                  firstDate: first,
+                  lastDate: last,
+                );
+                if (picked != null) onPick(picked);
+              },
+              icon: const Icon(Icons.calendar_month_rounded, size: 18),
+              label: Text(
+                fmtDay(day, DateTime.now()),
+                style: AppText.display(17, color: AppColors.gold),
+              ),
             ),
           ),
-        ),
-        if (day != today)
-          TextButton(
-            onPressed: () => onPick(today),
-            child: const Text('Today'),
+          if (day != today)
+            TextButton(
+              onPressed: () => onPick(today),
+              child: const Text('Today'),
+            ),
+          IconButton(
+            tooltip: 'Next day',
+            onPressed: shift(1).isAfter(last) ? null : () => onPick(shift(1)),
+            icon: const Icon(Icons.chevron_right_rounded),
           ),
-        IconButton(
-          tooltip: 'Next day',
-          onPressed: shift(1).isAfter(last) ? null : () => onPick(shift(1)),
-          icon: const Icon(Icons.chevron_right_rounded),
-        ),
-      ],
+        ],
+      ),
     );
   }
 }
@@ -484,57 +489,47 @@ class _Totals extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     int count(ChairStatus s) => chairs.where((c) => c.status == s).length;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: AppSpacing.m),
-        child: Row(
+    final tiles = [
+      StatTile(
+        value: '${count(ChairStatus.free)}',
+        label: 'chairs free',
+        icon: Icons.event_seat_rounded,
+        color: AppColors.success,
+      ),
+      StatTile(
+        value: '${count(ChairStatus.busy)}',
+        label: 'in service',
+        icon: Icons.content_cut_rounded,
+        color: AppColors.warning,
+      ),
+      StatTile(
+        value: '${count(ChairStatus.onBreak)}',
+        label: 'on break',
+        icon: Icons.coffee_rounded,
+        color: AppColors.textSecondary,
+      ),
+      StatTile(
+        value: '$appointments',
+        label: isToday ? 'booked today' : 'booked',
+        icon: Icons.event_available_rounded,
+        color: AppColors.gold,
+        note: cancelled == 0 ? null : '$cancelled cancelled',
+      ),
+    ];
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        // Four across on wide screens, two by two on phones.
+        final perRow = constraints.maxWidth >= 560 ? 4 : 2;
+        final width =
+            (constraints.maxWidth - AppSpacing.s * (perRow - 1)) / perRow;
+        return Wrap(
+          spacing: AppSpacing.s,
+          runSpacing: AppSpacing.s,
           children: [
-            _tile('${count(ChairStatus.free)}', 'free', AppColors.success),
-            _tile('${count(ChairStatus.busy)}', 'busy', AppColors.warning),
-            _tile(
-              '${count(ChairStatus.onBreak)}',
-              'on break',
-              AppColors.textSecondary,
-            ),
-            _tile(
-              '$appointments',
-              isToday ? 'booked today' : 'booked',
-              AppColors.gold,
-              note: cancelled == 0 ? null : '$cancelled cancelled',
-            ),
+            for (final tile in tiles) SizedBox(width: width, child: tile),
           ],
-        ),
-      ),
-    );
-  }
-
-  Widget _tile(String value, String label, Color color, {String? note}) {
-    return Expanded(
-      child: Column(
-        children: [
-          Text(
-            value,
-            style: TextStyle(
-              fontSize: 22,
-              fontWeight: FontWeight.w800,
-              color: color,
-            ),
-          ),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            style: const TextStyle(
-              color: AppColors.textSecondary,
-              fontSize: 11.5,
-            ),
-          ),
-          if (note != null)
-            Text(
-              note,
-              style: const TextStyle(color: AppColors.error, fontSize: 11),
-            ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -564,7 +559,7 @@ class _ChairPanel extends StatelessWidget {
   final bool isToday;
   final bool saving;
   final ValueChanged<ChairStatus> onStatus;
-  final ValueChanged<Booking> onCancel;
+  final ValueChanged<Booking>? onCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -627,6 +622,10 @@ class _ChairPanel extends StatelessWidget {
     return Padding(
       padding: const EdgeInsets.only(bottom: AppSpacing.m),
       child: Card(
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.card),
+          side: BorderSide(color: color.withValues(alpha: 0.35)),
+        ),
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.m),
           child: Column(
@@ -635,16 +634,17 @@ class _ChairPanel extends StatelessWidget {
               Row(
                 children: [
                   Container(
-                    width: 36,
-                    height: 36,
+                    width: 44,
+                    height: 44,
                     decoration: BoxDecoration(
-                      color: color.withValues(alpha: 0.15),
-                      shape: BoxShape.circle,
+                      color: color.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: color.withValues(alpha: 0.5)),
                     ),
                     child: Icon(
                       chairStatusIcon(chair.status),
                       color: color,
-                      size: 19,
+                      size: 21,
                     ),
                   ),
                   const SizedBox(width: AppSpacing.s + 2),
@@ -656,10 +656,7 @@ class _ChairPanel extends StatelessWidget {
                           chair.name,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.w700,
-                          ),
+                          style: AppText.display(17),
                         ),
                         Text(
                           '${chair.status.label} ${fmtFor(chair.statusSince, now)}',
@@ -709,7 +706,7 @@ class _ChairPanel extends StatelessWidget {
                   booking: b,
                   now: now,
                   highlight: b == current,
-                  onCancel: () => onCancel(b),
+                  onCancel: onCancel == null ? null : () => onCancel!(b),
                 ),
             ],
           ),
@@ -821,7 +818,8 @@ class _AppointmentRow extends StatelessWidget {
   final Booking booking;
   final DateTime now;
   final bool highlight;
-  final VoidCallback onCancel;
+  /// Null for staff: only the owner or an admin cancels appointments.
+  final VoidCallback? onCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -926,7 +924,7 @@ class _AppointmentRow extends StatelessWidget {
                 case 'email':
                   launchUrl(Uri(scheme: 'mailto', path: b.customerEmail));
                 case 'cancel':
-                  onCancel();
+                  onCancel?.call();
               }
             },
             itemBuilder: (_) => [
@@ -949,8 +947,9 @@ class _AppointmentRow extends StatelessWidget {
                   ),
                 ),
               ),
-              const PopupMenuItem(
-                value: 'cancel',
+              if (onCancel != null)
+                const PopupMenuItem(
+                  value: 'cancel',
                 child: ListTile(
                   leading: Icon(
                     Icons.event_busy_rounded,
@@ -979,7 +978,7 @@ class _UnassignedPanel extends StatelessWidget {
 
   final List<Booking> bookings;
   final DateTime now;
-  final ValueChanged<Booking> onCancel;
+  final ValueChanged<Booking>? onCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -1002,7 +1001,7 @@ class _UnassignedPanel extends StatelessWidget {
                 booking: b,
                 now: now,
                 highlight: false,
-                onCancel: () => onCancel(b),
+                onCancel: onCancel == null ? null : () => onCancel!(b),
               ),
           ],
         ),
@@ -1051,7 +1050,12 @@ Future<void> openStaffDashboard(BuildContext context, Profile profile) async {
   }
   if (!context.mounted) return;
   if (salons.isEmpty) {
-    showAppMessage(context, 'You do not manage any salons yet.');
+    showAppMessage(
+      context,
+      profile.isStaff
+          ? 'You have not been added to a salon yet. Ask the salon owner.'
+          : 'You do not manage any salons yet.',
+    );
     return;
   }
   final salon = salons.length == 1
@@ -1143,11 +1147,8 @@ class _QueuePanel extends StatelessWidget {
                   size: 20,
                 ),
                 const SizedBox(width: AppSpacing.s),
-                const Expanded(
-                  child: Text(
-                    'Walk-in queue',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                  ),
+                Expanded(
+                  child: Text('Walk-in queue', style: AppText.display(18)),
                 ),
                 TextButton.icon(
                   onPressed: queue.open ? onAdd : null,
@@ -1203,14 +1204,21 @@ class _QueuePanel extends StatelessWidget {
       ),
       child: Row(
         children: [
-          SizedBox(
-            width: 48,
+          Container(
+            width: 52,
+            height: 44,
+            alignment: Alignment.center,
+            margin: const EdgeInsets.only(right: AppSpacing.s + 2),
+            decoration: BoxDecoration(
+              gradient: called ? null : AppColors.brandGradient,
+              color: called ? AppColors.success.withValues(alpha: 0.18) : null,
+              borderRadius: BorderRadius.circular(10),
+            ),
             child: Text(
               t.label,
-              style: TextStyle(
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-                color: called ? AppColors.success : AppColors.gold,
+              style: AppText.display(
+                16,
+                color: called ? AppColors.success : AppColors.onGold,
               ),
             ),
           ),

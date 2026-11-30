@@ -110,8 +110,6 @@ class _JoinQueueDialogState extends State<JoinQueueDialog> {
                     dense: true,
                     contentPadding: EdgeInsets.zero,
                     value: _services.contains(s),
-                    activeColor: AppColors.gold,
-                    checkColor: Colors.black,
                     controlAffinity: ListTileControlAffinity.leading,
                     title: Text(s.name),
                     subtitle: Text(
@@ -245,67 +243,94 @@ class MyTokenCard extends StatelessWidget {
         AppColors.gold,
       ),
     };
+    final active =
+        t.status == TokenStatus.called || t.status == TokenStatus.serving;
     return Card(
+      clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadius.card),
-        side: BorderSide(color: color.withValues(alpha: 0.6)),
+        side: BorderSide(color: color.withValues(alpha: 0.5)),
       ),
       child: InkWell(
-        borderRadius: BorderRadius.circular(AppRadius.card),
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.m),
+        child: IntrinsicHeight(
           child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              // The ticket stub with the token number.
               Container(
-                width: 64,
-                height: 64,
-                alignment: Alignment.center,
+                width: 92,
+                padding: const EdgeInsets.symmetric(vertical: AppSpacing.m),
                 decoration: BoxDecoration(
-                  color: color.withValues(alpha: 0.15),
-                  borderRadius: BorderRadius.circular(AppRadius.button),
+                  gradient: active ? null : AppColors.brandGradient,
+                  color: active ? AppColors.success : null,
                 ),
-                child: Text(
-                  t.label,
-                  style: TextStyle(
-                    color: color,
-                    fontSize: 22,
-                    fontWeight: FontWeight.w800,
-                  ),
-                ),
-              ),
-              const SizedBox(width: AppSpacing.m),
-              Expanded(
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Text(
-                      showSalon && t.salonName != null
-                          ? 'Your token at ${t.salonName}'
-                          : 'Your token',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 12,
+                    const Text(
+                      'TOKEN',
+                      style: TextStyle(
+                        color: AppColors.onGold,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 1.6,
                       ),
                     ),
-                    Text(
-                      headline,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
+                    const SizedBox(height: 2),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        t.label,
+                        style: AppText.display(28, color: AppColors.onGold),
                       ),
                     ),
-                    Text(detail, style: TextStyle(color: color, fontSize: 13)),
                   ],
                 ),
               ),
+              // Perforation between stub and details.
+              const _Perforation(),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.s + 4,
+                    AppSpacing.m,
+                    AppSpacing.s,
+                    AppSpacing.m,
+                  ),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        (showSalon && t.salonName != null
+                                ? 'Your token at ${t.salonName}'
+                                : 'Your token')
+                            .toUpperCase(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppText.eyebrow,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(headline, style: AppText.display(17)),
+                      const SizedBox(height: 2),
+                      Text(
+                        detail,
+                        style: TextStyle(color: color, fontSize: 13),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
               if (onCancel != null && t.status != TokenStatus.serving)
-                TextButton(
-                  onPressed: onCancel,
-                  style: TextButton.styleFrom(foregroundColor: AppColors.error),
-                  child: const Text('Leave'),
+                Center(
+                  child: TextButton(
+                    onPressed: onCancel,
+                    style: TextButton.styleFrom(
+                      foregroundColor: AppColors.error,
+                    ),
+                    child: const Text('Leave'),
+                  ),
                 ),
             ],
           ),
@@ -313,6 +338,34 @@ class MyTokenCard extends StatelessWidget {
       ),
     );
   }
+}
+
+/// A dotted vertical line, like a tear-off ticket.
+class _Perforation extends StatelessWidget {
+  const _Perforation();
+
+  @override
+  Widget build(BuildContext context) {
+    return const SizedBox(
+      width: 10,
+      child: CustomPaint(painter: _DotsPainter()),
+    );
+  }
+}
+
+class _DotsPainter extends CustomPainter {
+  const _DotsPainter();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = AppColors.divider;
+    for (var y = 6.0; y < size.height - 4; y += 9) {
+      canvas.drawCircle(Offset(size.width / 2, y), 1.5, paint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DotsPainter oldDelegate) => false;
 }
 
 /// A salon's walk-in queue for customers: who is in the chairs, how many
@@ -360,10 +413,7 @@ class SalonQueueCard extends StatelessWidget {
                   size: 20,
                 ),
                 const SizedBox(width: AppSpacing.s),
-                const Text(
-                  'Walk-in queue',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                ),
+                Text('Walk-in queue', style: AppText.display(18)),
                 const Spacer(),
                 if (q != null && q.nowServing.isNotEmpty)
                   Text(
@@ -397,7 +447,12 @@ class SalonQueueCard extends StatelessWidget {
                         color: t.status == TokenStatus.called
                             ? AppColors.success.withValues(alpha: 0.15)
                             : AppColors.surface,
-                        borderRadius: BorderRadius.circular(AppRadius.chip),
+                        borderRadius: BorderRadius.circular(8),
+                        border: Border.all(
+                          color: t.status == TokenStatus.called
+                              ? AppColors.success.withValues(alpha: 0.4)
+                              : AppColors.divider,
+                        ),
                       ),
                       child: Text(
                         t.label,
@@ -425,9 +480,9 @@ class SalonQueueCard extends StatelessWidget {
               const SizedBox(height: AppSpacing.m),
               SizedBox(
                 width: double.infinity,
-                child: OutlinedButton.icon(
+                child: ElevatedButton.icon(
                   onPressed: onJoin,
-                  icon: const Icon(Icons.add_rounded),
+                  icon: const Icon(Icons.confirmation_number_outlined),
                   label: Text(joinLabel),
                 ),
               ),

@@ -48,3 +48,29 @@ export function currentUser(req: Express.Request): User {
 export function canManageSalon(user: User, salon: { ownerId: string | null }): boolean {
   return user.role === Role.admin || (user.role === Role.owner && salon.ownerId === user.id);
 }
+
+/**
+ * Who may run a salon day to day: the queue (call, start, complete, no-show,
+ * walk-ins), chair status and the bookings list. Everyone who manages it,
+ * plus the staff added to it. Staff cannot edit the salon itself.
+ */
+export async function canRunSalon(user: User, salon: { id: number; ownerId: string | null }): Promise<boolean> {
+  if (canManageSalon(user, salon)) return true;
+  if (user.role !== Role.staff) return false;
+  const member = await prisma.salonStaff.findUnique({
+    where: { salonId_userId: { salonId: salon.id, userId: user.id } },
+  });
+  return member !== null;
+}
+
+/**
+ * A staff member who no longer works at any salon goes back to being a
+ * customer, so a leftover role never grants anything.
+ */
+export async function demoteStaffWithoutSalons(userIds: string[]) {
+  if (userIds.length === 0) return;
+  await prisma.user.updateMany({
+    where: { id: { in: userIds }, role: Role.staff, staffAt: { none: {} } },
+    data: { role: Role.customer },
+  });
+}

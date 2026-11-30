@@ -37,6 +37,23 @@ Node.js server in [`backend/`](backend/).
 Run the app's tests with `flutter test`, and the server's with `npm test` in
 `backend/`.
 
+## Standalone Python OTP email utility
+
+The app's registration OTP is sent by the backend. For a separate, manual
+email test, the optional [Python OTP utility](scripts/otp_verification.py)
+uses Gmail SMTP without storing credentials in the script. In PowerShell:
+
+```powershell
+$env:SMTP_HOST = "smtp.gmail.com"
+$env:SMTP_PORT = "465"
+$env:SMTP_USER = "you@gmail.com"
+$env:MAIL_FROM = $env:SMTP_USER
+python scripts\otp_verification.py
+```
+
+Enter a Gmail App Password at the hidden prompt. Do not put it in source code
+or commit it to the repository.
+
 ## How it fits together
 
 - **Sign-up:** the server emails a 6-digit code; the account works once the
@@ -45,7 +62,11 @@ Run the app's tests with `flutter test`, and the server's with `npm test` in
   device's secure storage).
 - **Roles:** on sign-up, people choose **Customer** or **Shopkeeper**.
   Shopkeepers (the `owner` role in the API) add and run their own salons
-  (details, services, chairs, live queue, bookings). **Admins** have full
+  (details, services, chairs, live queue, bookings). Owners add their
+  stylists as **Staff** (Manage salon → Staff, by the email they signed up
+  with): staff run the queue and chair status from the Staff dashboard but
+  cannot change the salon, prices, hours or chairs. See
+  [HANDOVER.md](HANDOVER.md) for the full permissions table. **Admins** have full
   access: the Admin dashboard (stats), every salon and booking, and
   **Users & roles** (change roles, delete accounts). Nobody can sign up as an
   admin; make the first one with `npm run make-admin -- you@example.com`.

@@ -5,6 +5,8 @@ export const TEST_DB_PORT = 54329;
 export default defineConfig({
   test: {
     globalSetup: ['tests/global-setup.ts'],
+    // The default 'forks' pool fails to start under Node 26 with Vitest 5.1.
+    pool: 'vmThreads',
     fileParallelism: false, // one shared in-memory database
     testTimeout: 20_000,
     hookTimeout: 60_000,

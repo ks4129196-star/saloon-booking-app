@@ -10,6 +10,7 @@ import '../bookings/my_bookings_screen.dart';
 import '../claude/claude_chat_screen.dart';
 import '../core/realtime.dart';
 import '../core/theme.dart';
+import '../core/ui.dart';
 import '../data/salon_repository.dart';
 import '../models/profile.dart';
 import '../models/salon.dart';
@@ -68,6 +69,7 @@ class _HomeScreenState extends State<HomeScreen> {
   bool _openNowOnly = false;
   bool _lowWaitOnly = false;
   String _query = '';
+  final _searchController = TextEditingController();
 
   StreamSubscription<RealtimeEvent>? _live;
   Timer? _liveReload;
@@ -92,6 +94,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _live?.cancel();
     _liveReload?.cancel();
+    _searchController.dispose();
     super.dispose();
   }
 
@@ -181,13 +184,29 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  /// Wait a walk-in can actually expect; null when the salon is closed or
+  /// not taking walk-ins (all chairs on break / queue paused).
+  int? _walkInWait(Salon s, DateTime now) {
+    if (!s.isOpen(now) || s.allChairsOnBreak) return null;
+    return s.waitMinutes(now);
+  }
+
+  bool get _filtersActive =>
+      _openNowOnly || _lowWaitOnly || _sort != SortBy.nearest;
+
+  void _clearFilters() => setState(() {
+    _openNowOnly = false;
+    _lowWaitOnly = false;
+    _sort = SortBy.nearest;
+  });
+
   List<Salon> _visible(DateTime now) {
     final q = _query.trim().toLowerCase();
     final list = _salons.where((s) {
       if (_openNowOnly && !s.isOpen(now)) return false;
       if (_lowWaitOnly) {
-        final w = s.waitMinutes(now);
-        if (w == null || w > 15) return false;
+        final w = _walkInWait(s, now);
+        if (w == null || w >= 15) return false;
       }
       if (q.isNotEmpty) {
         final inServices = s.services.any(
@@ -206,8 +225,8 @@ class _HomeScreenState extends State<HomeScreen> {
       list.sort((a, b) => a.distance.compareTo(b.distance));
     } else {
       list.sort((a, b) {
-        final wa = a.waitMinutes(now) ?? 9999;
-        final wb = b.waitMinutes(now) ?? 9999;
+        final wa = _walkInWait(a, now) ?? 9999;
+        final wb = _walkInWait(b, now) ?? 9999;
         final c = wa.compareTo(wb);
         return c != 0 ? c : a.distance.compareTo(b.distance);
       });
@@ -341,10 +360,11 @@ class _HomeScreenState extends State<HomeScreen> {
             AppSpacing.s,
           ),
           child: TextField(
+            controller: _searchController,
             onChanged: (v) => setState(() => _query = v),
             decoration: const InputDecoration(
-              hintText: 'Search salon, type or service (e.g. facial)',
-              prefixIcon: Icon(Icons.search),
+              hintText: 'Search salon, parlour or service (e.g. facial)',
+              prefixIcon: Icon(Icons.search_rounded),
               contentPadding: EdgeInsets.zero,
             ),
           ),
@@ -357,24 +377,45 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               _chip(
                 'Nearest',
+                Icons.near_me_rounded,
                 _sort == SortBy.nearest,
                 () => setState(() => _sort = SortBy.nearest),
               ),
               _chip(
                 'Least wait',
+                Icons.hourglass_bottom_rounded,
                 _sort == SortBy.leastWait,
                 () => setState(() => _sort = SortBy.leastWait),
               ),
               _chip(
                 'Open now',
+                Icons.storefront_rounded,
                 _openNowOnly,
                 () => setState(() => _openNowOnly = !_openNowOnly),
               ),
               _chip(
                 'Wait under 15 min',
+                Icons.timer_outlined,
                 _lowWaitOnly,
                 () => setState(() => _lowWaitOnly = !_lowWaitOnly),
               ),
+              if (_filtersActive)
+                Padding(
+                  padding: const EdgeInsets.only(right: AppSpacing.s),
+                  child: ActionChip(
+                    avatar: const Icon(
+                      Icons.close_rounded,
+                      size: 16,
+                      color: AppColors.textSecondary,
+                    ),
+                    label: const Text('Clear'),
+                    labelStyle: const TextStyle(
+                      color: AppColors.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                    onPressed: _clearFilters,
+                  ),
+                ),
             ],
           ),
         ),
@@ -386,8 +427,11 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Align(
             alignment: Alignment.centerLeft,
             child: Text(
-              '${list.length} salon${list.length == 1 ? '' : 's'} • updated ${fmtDateTime(_updatedAt)}',
-              style: const TextStyle(color: AppColors.textSecondary),
+              '${list.length} SALON${list.length == 1 ? '' : 'S'}'
+              '${_filtersActive ? ' OF ${_salons.length}' : ' NEARBY'}  •  '
+              '${_sort == SortBy.leastWait ? 'LEAST WAIT FIRST' : 'NEAREST FIRST'}'
+              '  •  UPDATED ${fmtDateTime(_updatedAt)}',
+              style: AppText.eyebrow,
             ),
           ),
         ),
@@ -404,12 +448,28 @@ class _HomeScreenState extends State<HomeScreen> {
                         child: Text(
                           _salons.isEmpty
                               ? 'No salons have been added yet.'
-                              : 'No salons match your filters.',
+                              : _lowWaitOnly
+                              ? 'No open salon has a wait under 15 min.'
+                              : _openNowOnly
+                              ? 'No salons are open right now.'
+                              : 'No salons match your search.',
                           style: const TextStyle(
                             color: AppColors.textSecondary,
                           ),
                         ),
                       ),
+                      if (_salons.isNotEmpty &&
+                          (_openNowOnly || _lowWaitOnly || _query.isNotEmpty))
+                        Center(
+                          child: TextButton(
+                            onPressed: () {
+                              _searchController.clear();
+                              _query = '';
+                              _clearFilters();
+                            },
+                            child: const Text('Clear filters'),
+                          ),
+                        ),
                     ],
                   )
                 : ListView.separated(
@@ -440,23 +500,30 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _chip(String label, bool selected, VoidCallback onTap) {
+  Widget _chip(
+    String label,
+    IconData icon,
+    bool selected,
+    VoidCallback onTap,
+  ) {
     return Padding(
       padding: const EdgeInsets.only(right: AppSpacing.s),
       child: ChoiceChip(
+        avatar: Icon(
+          icon,
+          size: 16,
+          color: selected ? AppColors.onGold : AppColors.textSecondary,
+        ),
         label: Text(label),
         selected: selected,
         showCheckmark: false,
-        selectedColor: AppColors.gold,
-        backgroundColor: AppColors.surface,
         labelStyle: TextStyle(
-          color: selected ? Colors.black : AppColors.textPrimary,
+          color: selected ? AppColors.onGold : AppColors.textPrimary,
           fontWeight: FontWeight.w600,
         ),
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppRadius.chip),
+        side: BorderSide(
+          color: selected ? Colors.transparent : AppColors.divider,
         ),
-        side: BorderSide.none,
         onSelected: (_) => onTap(),
       ),
     );
@@ -519,7 +586,7 @@ class _AccountMenu extends StatelessWidget {
               title: Text('My bookings'),
             ),
           ),
-        if (!profile.isGuest && profile.canManageSalons)
+        if (!profile.isGuest && profile.canRunSalons)
           const PopupMenuItem(
             value: _MenuAction.dashboard,
             child: ListTile(
@@ -588,7 +655,11 @@ class _SetUpSalonCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Card(
-    color: AppColors.gold.withValues(alpha: 0.12),
+    color: AppColors.gold.withValues(alpha: 0.10),
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(AppRadius.card),
+      side: BorderSide(color: AppColors.gold.withValues(alpha: 0.35)),
+    ),
     child: ListTile(
       onTap: onTap,
       leading: const Icon(Icons.add_business_rounded, color: AppColors.gold),
@@ -616,6 +687,7 @@ class RoleBadge extends StatelessWidget {
     final color = switch (role) {
       AppRole.admin => AppColors.error,
       AppRole.owner => AppColors.gold,
+      AppRole.staff => AppColors.success,
       AppRole.customer => AppColors.info,
     };
     return Container(
@@ -698,20 +770,10 @@ class WaitBadge extends StatelessWidget {
           ? AppColors.success
           : (wait <= 25 ? AppColors.warning : AppColors.error);
     }
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.15),
-        borderRadius: BorderRadius.circular(AppRadius.chip),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(
-          color: color,
-          fontWeight: FontWeight.w700,
-          fontSize: 12.5,
-        ),
-      ),
+    return StatusPill(
+      text: text,
+      color: color,
+      icon: Icons.hourglass_bottom_rounded,
     );
   }
 }
@@ -752,64 +814,86 @@ class SalonCard extends StatelessWidget {
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  BrandMonogram(name: salon.name, size: 50),
+                  const SizedBox(width: AppSpacing.s + 4),
                   Expanded(
-                    child: Text(
-                      salon.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(
-                        fontSize: 16.5,
-                        fontWeight: FontWeight.w700,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          salon.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppText.display(18),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          salon.type.toUpperCase(),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: AppText.eyebrow,
+                        ),
+                      ],
                     ),
                   ),
+                  const SizedBox(width: AppSpacing.s),
                   WaitBadge(salon: salon, now: now),
                 ],
               ),
-              const SizedBox(height: 2),
-              Text(
-                salon.type,
-                style: const TextStyle(color: AppColors.gold, fontSize: 12.5),
-              ),
-              const SizedBox(height: AppSpacing.s),
-              Row(
+              const SizedBox(height: AppSpacing.s + 4),
+              Wrap(
+                spacing: AppSpacing.m,
+                runSpacing: AppSpacing.xs,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  const Icon(Icons.star, size: 16, color: AppColors.gold),
-                  const SizedBox(width: 3),
-                  Text(
-                    salon.reviews == 0
-                        ? 'New'
-                        : '${salon.rating} (${salon.reviews})',
-                    style: const TextStyle(fontSize: 13),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.star_rounded,
+                        size: 16,
+                        color: AppColors.gold,
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        salon.reviews == 0
+                            ? 'New'
+                            : '${salon.rating} (${salon.reviews})',
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: AppSpacing.m),
-                  const Icon(
-                    Icons.near_me,
-                    size: 15,
-                    color: AppColors.textSecondary,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.near_me_rounded,
+                        size: 15,
+                        color: AppColors.textSecondary,
+                      ),
+                      const SizedBox(width: 3),
+                      Text(
+                        fmtDistance(salon.distance),
+                        style: const TextStyle(fontSize: 13),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 3),
-                  Text(
-                    fmtDistance(salon.distance),
-                    style: const TextStyle(fontSize: 13),
-                  ),
-                  if (minPrice != null) ...[
-                    const SizedBox(width: AppSpacing.m),
+                  if (minPrice != null)
                     Text(
                       'From ₹$minPrice',
                       style: const TextStyle(
                         fontSize: 13,
-                        color: AppColors.textSecondary,
+                        color: AppColors.blush,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                  ],
                 ],
               ),
               if (open && salon.chairs.isNotEmpty) ...[
                 const SizedBox(height: AppSpacing.xs + 2),
                 ChairSummary(salon: salon),
               ],
-              const SizedBox(height: AppSpacing.s),
+              Divider(height: AppSpacing.l, color: AppColors.divider),
               Text(
                 salon.address,
                 maxLines: 1,

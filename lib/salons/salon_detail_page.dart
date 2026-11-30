@@ -7,6 +7,7 @@ import '../auth/session_gate.dart' show showSignIn;
 import '../bookings/booking_form_screen.dart';
 import '../core/realtime.dart';
 import '../core/theme.dart';
+import '../core/ui.dart';
 import '../data/salon_repository.dart';
 import '../models/profile.dart';
 import '../models/salon.dart';
@@ -276,10 +277,12 @@ class _SalonDetailPageState extends State<SalonDetailPage> {
                     Text(
                       _selected.isEmpty
                           ? 'Select services'
-                          : '₹$_total  •  ~$_minutes min',
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w700,
+                          : '₹$_total  ·  ~$_minutes min',
+                      style: AppText.display(
+                        18,
+                        color: _selected.isEmpty
+                            ? AppColors.textPrimary
+                            : AppColors.gold,
                       ),
                     ),
                     Text(
@@ -318,33 +321,55 @@ class _SalonDetailPageState extends State<SalonDetailPage> {
           padding: const EdgeInsets.all(AppSpacing.m),
           children: [
             // Header
-            Row(
-              children: [
-                Flexible(
-                  child: Text(
-                    s.type,
-                    style: const TextStyle(color: AppColors.gold),
+            HeroPanel(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      BrandMonogram(name: s.name, size: 60),
+                      const SizedBox(width: AppSpacing.m),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(s.name, style: AppText.display(22)),
+                            const SizedBox(height: 4),
+                            Text(s.type.toUpperCase(), style: AppText.eyebrow),
+                            const SizedBox(height: 6),
+                            Row(
+                              children: [
+                                const Icon(
+                                  Icons.star_rounded,
+                                  size: 17,
+                                  color: AppColors.gold,
+                                ),
+                                const SizedBox(width: 3),
+                                Flexible(
+                                  child: Text(
+                                    s.reviews == 0
+                                        ? 'No reviews yet'
+                                        : '${s.rating}  ·  ${s.reviews} reviews',
+                                    style: const TextStyle(fontSize: 13),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: AppSpacing.m),
-                const Icon(Icons.star, size: 16, color: AppColors.gold),
-                const SizedBox(width: 3),
-                Text(
-                  s.reviews == 0
-                      ? 'No reviews yet'
-                      : '${s.rating} (${s.reviews} reviews)',
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.s),
-            Text(
-              s.address,
-              style: const TextStyle(color: AppColors.textSecondary),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              '${fmtDistance(s.distance)} away • ${fmtMinutes(s.openMin)} - ${fmtMinutes(s.closeMin)}',
-              style: const TextStyle(color: AppColors.textSecondary),
+                  const SizedBox(height: AppSpacing.m),
+                  _infoLine(Icons.place_outlined, s.address),
+                  const SizedBox(height: 6),
+                  _infoLine(
+                    Icons.schedule_rounded,
+                    '${fmtMinutes(s.openMin)} – ${fmtMinutes(s.closeMin)}  ·  '
+                    '${fmtDistance(s.distance)} away',
+                  ),
+                ],
+              ),
             ),
             const SizedBox(height: AppSpacing.m),
 
@@ -358,14 +383,8 @@ class _SalonDetailPageState extends State<SalonDetailPage> {
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          const Text(
-                            'Right now',
-                            style: TextStyle(
-                              color: AppColors.textSecondary,
-                              fontSize: 12,
-                            ),
-                          ),
-                          const SizedBox(height: 4),
+                          const Text('RIGHT NOW', style: AppText.eyebrow),
+                          const SizedBox(height: 6),
                           WaitBadge(salon: s, now: now),
                         ],
                       ),
@@ -405,10 +424,7 @@ class _SalonDetailPageState extends State<SalonDetailPage> {
               const SizedBox(height: AppSpacing.m),
               Row(
                 children: [
-                  const Text(
-                    'Chairs',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-                  ),
+                  Text('Stylist chairs', style: AppText.display(18)),
                   const SizedBox(width: AppSpacing.s),
                   const Text(
                     'updated live',
@@ -442,13 +458,6 @@ class _SalonDetailPageState extends State<SalonDetailPage> {
                   child: OutlinedButton.icon(
                     icon: const Icon(Icons.call),
                     label: const Text('Call'),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: AppColors.gold,
-                      side: const BorderSide(color: AppColors.gold),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(AppRadius.button),
-                      ),
-                    ),
                     onPressed: s.phone.trim().isEmpty
                         ? null
                         : () => _open(
@@ -467,9 +476,12 @@ class _SalonDetailPageState extends State<SalonDetailPage> {
                 children: s.highlights
                     .map(
                       (h) => Chip(
+                        avatar: const Icon(
+                          Icons.auto_awesome_rounded,
+                          size: 14,
+                          color: AppColors.gold,
+                        ),
                         label: Text(h),
-                        backgroundColor: AppColors.card,
-                        side: BorderSide.none,
                         labelStyle: const TextStyle(fontSize: 12),
                       ),
                     )
@@ -479,9 +491,11 @@ class _SalonDetailPageState extends State<SalonDetailPage> {
 
             // Services
             const SizedBox(height: AppSpacing.l),
+            Text('Services & prices', style: AppText.display(21)),
+            const SizedBox(height: 2),
             const Text(
-              'Services & prices',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+              'Select one or more, then choose your time.',
+              style: AppText.muted,
             ),
             const SizedBox(height: AppSpacing.s),
             if (s.services.isEmpty)
@@ -509,8 +523,6 @@ class _SalonDetailPageState extends State<SalonDetailPage> {
                     for (var i = 0; i < entry.value.length; i++) ...[
                       CheckboxListTile(
                         value: _selected.contains(entry.value[i]),
-                        activeColor: AppColors.gold,
-                        checkColor: Colors.black,
                         controlAffinity: ListTileControlAffinity.leading,
                         title: Text(entry.value[i].name),
                         subtitle: Text(
@@ -522,10 +534,7 @@ class _SalonDetailPageState extends State<SalonDetailPage> {
                         ),
                         secondary: Text(
                           '₹${entry.value[i].price}',
-                          style: const TextStyle(
-                            fontWeight: FontWeight.w700,
-                            fontSize: 15,
-                          ),
+                          style: AppText.display(16, color: AppColors.gold),
                         ),
                         onChanged: (v) => setState(() {
                           if (v == true) {
@@ -550,17 +559,26 @@ class _SalonDetailPageState extends State<SalonDetailPage> {
     );
   }
 
+  Widget _infoLine(IconData icon, String text) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(icon, size: 16, color: AppColors.blush),
+        const SizedBox(width: AppSpacing.s),
+        Expanded(
+          child: Text(
+            text,
+            style: const TextStyle(color: AppColors.textSecondary),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _stat(String value, String label) {
     return Column(
       children: [
-        Text(
-          value,
-          style: const TextStyle(
-            fontSize: 20,
-            fontWeight: FontWeight.w800,
-            color: AppColors.gold,
-          ),
-        ),
+        Text(value, style: AppText.display(22, color: AppColors.gold)),
         Text(
           label,
           style: const TextStyle(

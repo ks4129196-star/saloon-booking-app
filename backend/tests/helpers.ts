@@ -26,7 +26,7 @@ beforeEach(async () => {
   sentCodes.clear();
   mailShouldFail = false;
   await prisma.$executeRawUnsafe(
-    'TRUNCATE "queue_tokens", "booking_slots", "bookings", "chairs", "services", "salons", "email_codes", "refresh_tokens", "users" RESTART IDENTITY CASCADE',
+    'TRUNCATE "salon_staff", "queue_tokens", "booking_slots", "bookings", "chairs", "services", "salons", "email_codes", "refresh_tokens", "users" RESTART IDENTITY CASCADE',
   );
 });
 

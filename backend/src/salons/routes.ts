@@ -1,13 +1,20 @@
 import { Router } from 'express';
 import { z } from 'zod';
 
-import { canManageSalon, currentUser, requireAuth, requireRole } from '../auth/rbac.js';
+import {
+  canManageSalon,
+  canRunSalon,
+  currentUser,
+  demoteStaffWithoutSalons,
+  requireAuth,
+  requireRole,
+} from '../auth/rbac.js';
 import { prisma } from '../db.js';
 import { ChairStatus, Role } from '../generated/prisma/enums.js';
 import { activeBookingWhere, availableSlots, bookingsOutsideHours } from '../bookings/service.js';
 import { loadLive, loadLiveOne, type SalonWithDetails } from '../queue/live.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
-import { chairJson, serviceJson, salonJson } from '../lib/serialize.js';
+import { chairJson, serviceJson, salonJson, staffMemberJson } from '../lib/serialize.js';
 import { isValidTimeZone, SLOT_MINUTES } from '../lib/time.js';
 import { emitSalonChanged, emitSalonDeleted } from '../realtime.js';
 
@@ -101,11 +108,19 @@ salonsRouter.get('/', async (_req, res) => {
   res.json(await salonsJson(salons));
 });
 
-/** Salons this user may manage: every salon for admins, owned ones for owners. */
-salonsRouter.get('/managed', requireAuth, requireRole(Role.owner, Role.admin), async (req, res) => {
+/**
+ * Salons this user may work on: every salon for admins, owned ones for
+ * owners, and for staff the salons they were added to.
+ */
+salonsRouter.get('/managed', requireAuth, requireRole(Role.owner, Role.staff, Role.admin), async (req, res) => {
   const user = currentUser(req);
   const salons = await prisma.salon.findMany({
-    where: user.role === Role.admin ? {} : { ownerId: user.id },
+    where:
+      user.role === Role.admin
+        ? {}
+        : user.role === Role.staff
+          ? { staffers: { some: { userId: user.id } } }
+          : { ownerId: user.id },
     include: salonDetails,
     orderBy: { name: 'asc' },
   });
@@ -220,7 +235,9 @@ salonsRouter.patch('/:id', requireAuth, async (req, res) => {
 
 salonsRouter.delete('/:id', requireAuth, async (req, res) => {
   const existing = await loadManagedSalon(req, idParam(req.params.id));
+  const staff = await prisma.salonStaff.findMany({ where: { salonId: existing.id }, select: { userId: true } });
   await prisma.salon.delete({ where: { id: existing.id } });
+  await demoteStaffWithoutSalons(staff.map((s) => s.userId));
   emitSalonDeleted(existing.id);
   res.status(204).end();
 });
@@ -286,10 +303,19 @@ async function loadManagedChair(req: Express.Request, id: number) {
   return chair;
 }
 
-/** Rename a chair or set its status (free, busy or on_break). */
+/**
+ * Rename a chair or set its status (free, busy or on_break). Staff may set
+ * the status of chairs at their salon; only managers rename.
+ */
 chairsRouter.patch('/:id', async (req, res) => {
-  const existing = await loadManagedChair(req, idParam(req.params.id));
   const body = chairUpdate.parse(req.body);
+  const id = idParam(req.params.id);
+  const user = currentUser(req);
+  const existing = await prisma.chair.findUnique({ where: { id }, include: { salon: true } });
+  if (!existing) throw notFound('This chair no longer exists.');
+  const allowed =
+    body.name === undefined ? await canRunSalon(user, existing.salon) : canManageSalon(user, existing.salon);
+  if (!allowed) throw forbidden();
   const statusChanged = body.status !== undefined && body.status !== existing.status;
   const chair = await prisma.chair.update({
     where: { id: existing.id },
@@ -319,5 +345,53 @@ chairsRouter.delete('/:id', async (req, res) => {
   }
   await prisma.chair.delete({ where: { id: existing.id } });
   await broadcastSalon(existing.salonId);
+  res.status(204).end();
+});
+
+// --------------------------------- Staff -------------------------------------
+// Owners (and admins) add the people who work at their salon. A staff member
+// must already have an account; adding them gives them the staff role.
+
+const staffBody = z.object({ email: z.email().trim().toLowerCase() });
+
+salonsRouter.get('/:id/staff', requireAuth, async (req, res) => {
+  const salon = await loadManagedSalon(req, idParam(req.params.id));
+  const staff = await prisma.salonStaff.findMany({
+    where: { salonId: salon.id },
+    include: { user: true },
+    orderBy: { createdAt: 'asc' },
+  });
+  res.json(staff.map(staffMemberJson));
+});
+
+salonsRouter.post('/:id/staff', requireAuth, async (req, res) => {
+  const salon = await loadManagedSalon(req, idParam(req.params.id));
+  const body = staffBody.parse(req.body);
+  const user = await prisma.user.findUnique({ where: { email: body.email } });
+  if (!user || !user.emailVerified) {
+    throw notFound('No account uses that email. Ask them to sign up in the app first.');
+  }
+  if (user.role !== Role.customer && user.role !== Role.staff) {
+    throw badRequest(`That account is ${user.role === Role.admin ? 'an admin' : 'a salon owner'}, so it cannot be added as staff.`);
+  }
+  const existing = await prisma.salonStaff.findUnique({
+    where: { salonId_userId: { salonId: salon.id, userId: user.id } },
+  });
+  if (existing) throw conflict('They already work at this salon.');
+  const [member] = await prisma.$transaction([
+    prisma.salonStaff.create({ data: { salonId: salon.id, userId: user.id }, include: { user: true } }),
+    prisma.user.update({ where: { id: user.id }, data: { role: Role.staff } }),
+  ]);
+  member.user.role = Role.staff;
+  res.status(201).json(staffMemberJson(member));
+});
+
+salonsRouter.delete('/:id/staff/:userId', requireAuth, async (req, res) => {
+  const salon = await loadManagedSalon(req, idParam(req.params.id));
+  const userId = z.uuid().safeParse(req.params.userId);
+  if (!userId.success) throw notFound('Staff member not found.');
+  const removed = await prisma.salonStaff.deleteMany({ where: { salonId: salon.id, userId: userId.data } });
+  if (removed.count === 0) throw notFound('Staff member not found.');
+  await demoteStaffWithoutSalons([userId.data]);
   res.status(204).end();
 });

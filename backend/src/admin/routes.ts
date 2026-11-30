@@ -98,7 +98,11 @@ adminRouter.patch('/users/:id/role', async (req, res) => {
 
   const user = await prisma.user.findUnique({ where: { id } });
   if (!user) throw notFound('User not found.');
-  const updated = await prisma.user.update({ where: { id: user.id }, data: { role: body.role } });
+  // Staff memberships only mean something while the role is staff.
+  const updated = await prisma.$transaction(async (tx) => {
+    if (body.role !== Role.staff) await tx.salonStaff.deleteMany({ where: { userId: user.id } });
+    return tx.user.update({ where: { id: user.id }, data: { role: body.role } });
+  });
   res.json(profileJson(updated));
 });
 

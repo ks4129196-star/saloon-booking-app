@@ -1,7 +1,7 @@
 // JSON shapes sent to the app. Field names are snake_case, the same as the
 // rows Supabase returned, so the Flutter models keep working unchanged.
 
-import type { Booking, Chair, QueueToken, Salon, Service, User } from '../generated/prisma/client.js';
+import type { Booking, Chair, QueueToken, Salon, SalonStaff, Service, User } from '../generated/prisma/client.js';
 import type { LiveInfo } from '../queue/live.js';
 
 export const profileJson = (user: User) => ({
@@ -10,6 +10,16 @@ export const profileJson = (user: User) => ({
   full_name: user.fullName,
   role: user.role,
   email_verified: user.emailVerified,
+});
+
+/** Someone working at a salon, for that salon's owner. */
+export const staffMemberJson = (member: SalonStaff & { user: User }) => ({
+  user_id: member.userId,
+  salon_id: member.salonId,
+  email: member.user.email,
+  full_name: member.user.fullName,
+  role: member.user.role,
+  added_at: member.createdAt.toISOString(),
 });
 
 export const serviceJson = (service: Service) => ({

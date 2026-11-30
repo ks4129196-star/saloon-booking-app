@@ -11,7 +11,7 @@
 //   - staff call, start, finish or mark tokens as no-shows; customers cancel
 //     their own
 
-import { canManageSalon } from '../auth/rbac.js';
+import { canRunSalon } from '../auth/rbac.js';
 import { prisma } from '../db.js';
 import type { QueueToken, User } from '../generated/prisma/client.js';
 import { ChairStatus, TokenStatus } from '../generated/prisma/enums.js';
@@ -215,7 +215,7 @@ export interface ActionOptions {
 export async function tokenAction(user: User, tokenId: string, action: TokenAction, options: ActionOptions = {}) {
   const token = await prisma.queueToken.findUnique({ where: { id: tokenId }, include: { salon: true } });
   if (!token) throw notFound('Token not found.');
-  const staff = canManageSalon(user, token.salon);
+  const staff = await canRunSalon(user, token.salon);
   const own = token.customerId === user.id;
   if (action === 'cancel' ? !staff && !own : !staff) throw forbidden();
 

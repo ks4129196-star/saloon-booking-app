@@ -98,8 +98,8 @@ class SalonRepository {
         (await _list(_api.getPublic('/salons'))).map(Salon.fromJson).toList(),
   );
 
-  /// Salons this user may manage: all of them for admins, owned ones for
-  /// owners.
+  /// Salons this user may work on: all of them for admins, owned ones for
+  /// owners, and the ones they were added to for staff.
   Future<List<Salon>> fetchManagedSalons(Profile profile) => _guard(
     () async =>
         (await _list(_api.get('/salons/managed'))).map(Salon.fromJson).toList(),
@@ -162,6 +162,25 @@ class SalonRepository {
       );
 
   Future<void> deleteChair(int id) => _guard(() => _api.delete('/chairs/$id'));
+
+  // ---------------------------------- Staff ----------------------------------
+  // Owner or admin only. Staff run the queue and chairs at the salon.
+
+  Future<List<StaffMember>> fetchStaff(int salonId) => _guard(
+    () async => (await _list(
+      _api.get('/salons/$salonId/staff'),
+    )).map(StaffMember.fromJson).toList(),
+  );
+
+  /// Adds the account with [email] as staff. It must already exist.
+  Future<StaffMember> addStaff(int salonId, String email) => _guard(
+    () async => StaffMember.fromJson(
+      await _map(_api.post('/salons/$salonId/staff', {'email': email})),
+    ),
+  );
+
+  Future<void> removeStaff(int salonId, String userId) =>
+      _guard(() => _api.delete('/salons/$salonId/staff/$userId'));
 
   // ------------------------------ Walk-in queue ------------------------------
 

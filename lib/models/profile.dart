@@ -3,6 +3,7 @@
 enum AppRole {
   customer,
   owner,
+  staff,
   admin;
 
   static AppRole parse(Object? value) => AppRole.values.firstWhere(
@@ -13,6 +14,7 @@ enum AppRole {
   String get label => switch (this) {
     AppRole.customer => 'Customer',
     AppRole.owner => 'Shopkeeper',
+    AppRole.staff => 'Staff',
     AppRole.admin => 'Admin',
   };
 }
@@ -37,8 +39,14 @@ class Profile {
   bool get isShopkeeper => isOwner;
   bool get isGuest => id == 'guest';
 
+  /// Works at salons an owner added them to: runs the queue and chairs only.
+  bool get isStaff => role == AppRole.staff;
+
   /// Owners manage their own salons; admins manage every salon.
   bool get canManageSalons => isOwner || isAdmin;
+
+  /// Opens the Staff dashboard: owners, admins and staff.
+  bool get canRunSalons => canManageSalons || isStaff;
 
   String get displayName {
     final name = fullName?.trim() ?? '';
@@ -50,5 +58,32 @@ class Profile {
     email: (json['email'] as String?) ?? '',
     fullName: json['full_name'] as String?,
     role: AppRole.parse(json['role']),
+  );
+}
+
+/// Someone working at a salon, as its owner sees them.
+class StaffMember {
+  const StaffMember({
+    required this.userId,
+    required this.email,
+    required this.addedAt,
+    this.fullName,
+  });
+
+  final String userId;
+  final String email;
+  final String? fullName;
+  final DateTime addedAt;
+
+  String get displayName {
+    final name = fullName?.trim() ?? '';
+    return name.isNotEmpty ? name : email;
+  }
+
+  factory StaffMember.fromJson(Map<String, dynamic> json) => StaffMember(
+    userId: json['user_id'] as String,
+    email: (json['email'] as String?) ?? '',
+    fullName: json['full_name'] as String?,
+    addedAt: DateTime.parse(json['added_at'] as String).toLocal(),
   );
 }

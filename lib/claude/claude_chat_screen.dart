@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+
 import '../core/api_client.dart';
 import '../core/theme.dart';
 
@@ -200,7 +201,7 @@ class _MessageBubble extends StatelessWidget {
         child: SelectableText(
           message.content,
           style: TextStyle(
-            color: isUser ? Colors.black : AppColors.textPrimary,
+            color: isUser ? AppColors.onGold : AppColors.textPrimary,
             height: 1.45,
           ),
         ),
@@ -271,7 +272,7 @@ class _Composer extends StatelessWidget {
             onPressed: sending ? null : onSend,
             style: IconButton.styleFrom(
               backgroundColor: AppColors.gold,
-              foregroundColor: Colors.black,
+              foregroundColor: AppColors.onGold,
             ),
             icon: const Icon(Icons.send_rounded),
           ),
