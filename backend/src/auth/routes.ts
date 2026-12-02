@@ -25,7 +25,26 @@ const password = z
   .max(72, 'Use at most 72 characters.'); // bcrypt only reads 72 bytes
 const code = z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit code from your email.');
 
+const normalizePhone = (value: string) => {
+  let digits = value.replace(/\D/g, '');
+  if (value.trim().startsWith('00')) digits = digits.slice(2);
+  if (digits.length === 10) digits = `${config.phoneDefaultCountryCode}${digits}`;
+  else if (digits.length === 11 && digits.startsWith('0')) {
+    digits = `${config.phoneDefaultCountryCode}${digits.slice(1)}`;
+  }
+  return /^\d{8,15}$/.test(digits) ? `+${digits}` : undefined;
+};
+const phone = z.string().trim().transform((value, context) => {
+  const normalized = normalizePhone(value);
+  if (!normalized) {
+    context.addIssue({ code: 'custom', message: 'Enter a valid mobile number with country code.' });
+    return z.NEVER;
+  }
+  return normalized;
+});
+
 const credentials = z.object({ email, password });
+const phoneCredentials = z.object({ phone, password });
 
 /**
  * Who can sign themselves up: customers, and shopkeepers (stored as the
@@ -42,12 +61,14 @@ const selfServiceRole = z
 const registration = credentials.extend({
   role: selfServiceRole,
   full_name: z.string().trim().max(80).optional(),
+  phone: phone.optional(),
 });
 const emailOnly = z.object({ email });
 const emailAndCode = z.object({ email, code });
 const refreshBody = z.object({ refresh_token: z.string().min(1) });
 const profileUpdate = z.object({
-  full_name: z.string().trim().max(80).nullable(),
+  full_name: z.string().trim().max(80).nullable().optional(),
+  phone: phone.nullable().optional(),
 });
 
 // Slows down password guessing and email flooding from one address.
@@ -75,8 +96,14 @@ authRouter.post('/register', authLimiter, async (req, res) => {
   if (existing?.emailVerified) {
     throw conflict('An account with this email already exists. Log in instead.');
   }
+  if (body.phone) {
+    const phoneOwner = await prisma.user.findUnique({ where: { phone: body.phone }, select: { id: true } });
+    if (phoneOwner && phoneOwner.id !== existing?.id) {
+      throw conflict('This mobile number is already linked to another account.');
+    }
+  }
   // An unverified account was never used, so signing up again may change its type.
-  const data = { passwordHash, role: body.role, fullName };
+  const data = { passwordHash, role: body.role, fullName, phone: body.phone };
   const user = existing
     ? await prisma.user.update({ where: { id: existing.id }, data })
     : await prisma.user.create({ data: { email: body.email, ...data } });
@@ -142,6 +169,17 @@ authRouter.post('/login', authLimiter, async (req, res) => {
   res.json({ user: profileJson(user), ...(await issueTokens(user.id)) });
 });
 
+authRouter.post('/login/phone', authLimiter, async (req, res) => {
+  const body = phoneCredentials.parse(req.body);
+  const user = await prisma.user.findUnique({ where: { phone: body.phone } });
+  const ok = user ? await bcrypt.compare(body.password, user.passwordHash) : false;
+  if (!user || !ok) throw new ApiError(401, 'Wrong mobile number or password.', 'invalid_credentials');
+  if (!user.emailVerified) {
+    throw forbidden('Verify your account using the email code before logging in.');
+  }
+  res.json({ user: profileJson(user), ...(await issueTokens(user.id)) });
+});
+
 authRouter.post('/refresh', async (req, res) => {
   const body = refreshBody.parse(req.body);
   res.json(await rotateRefreshToken(body.refresh_token));
@@ -200,9 +238,19 @@ meRouter.delete('/favorites/:salonId', async (req, res) => {
 
 meRouter.patch('/', async (req, res) => {
   const body = profileUpdate.parse(req.body);
+  const current = currentUser(req);
+  if (body.phone) {
+    const phoneOwner = await prisma.user.findUnique({ where: { phone: body.phone }, select: { id: true } });
+    if (phoneOwner && phoneOwner.id !== current.id) {
+      throw conflict('This mobile number is already linked to another account.');
+    }
+  }
   const user = await prisma.user.update({
-    where: { id: currentUser(req).id },
-    data: { fullName: body.full_name || null },
+    where: { id: current.id },
+    data: {
+      ...(body.full_name === undefined ? {} : { fullName: body.full_name || null }),
+      ...(body.phone === undefined ? {} : { phone: body.phone }),
+    },
   });
   res.json(profileJson(user));
 });

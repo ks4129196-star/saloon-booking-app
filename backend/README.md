@@ -52,6 +52,12 @@ npm run make-admin -- you@example.com
 
 and give other people roles in the app under **Users & roles**.
 
+New accounts can sign in with either their email or mobile number and the
+same password. The Flutter sign-up form collects a mobile number; existing
+accounts can add one from **Profile → Mobile number**. Set
+`PHONE_DEFAULT_COUNTRY_CODE` to your country calling code (default `91`) so
+local 10-digit numbers are normalized consistently.
+
 ## 2. Send code emails from your GoDaddy domain (Resend)
 
 1. Create an account at [resend.com](https://resend.com) and go to
@@ -100,6 +106,37 @@ Checkout opens on Android and iOS only. A paid booking that is later
 cancelled is marked `refund_due`; refund it from the Razorpay dashboard.
 Switch to live keys only after testing with test keys.
 
+## WhatsApp booking notifications (optional)
+
+The backend queues notification records in PostgreSQL through Prisma when a
+booking is confirmed. It sends a customer confirmation only when the customer
+checks the WhatsApp opt-in on the booking form. Online bookings are notified
+only after payment confirms them. Failed deliveries are retried up to five times.
+
+1. Set up a Meta WhatsApp Business Cloud API sender and get its access token and
+   phone number ID.
+2. Create and get approval for this WhatsApp message template and parameter
+   order:
+   - `booking_confirmation`: `Hi {{1}}, your booking at {{2}} is confirmed for {{3}} at {{4}}. Reference: {{5}}. Thank you!`
+3. Set these in `.env` (do not commit the access token):
+
+   ```text
+   WHATSAPP_ACCESS_TOKEN=...
+   WHATSAPP_PHONE_NUMBER_ID=...
+   WHATSAPP_API_VERSION=v23.0
+   WHATSAPP_CUSTOMER_TEMPLATE=booking_confirmation
+   WHATSAPP_TEMPLATE_LANGUAGE=en
+   WHATSAPP_DEFAULT_COUNTRY_CODE=91
+   ```
+
+Customers must enter a valid phone number and explicitly opt in on the booking
+screen to receive their confirmation. A 10-digit local number is prefixed with
+the configured default country code; international numbers can include `+`.
+Use an API version currently supported by Meta and the exact approved template
+names/language codes from WhatsApp Manager. Notification state is recorded in
+`booking_confirmation_notifications`; queued messages will be sent after the
+credentials are configured.
+
 ## 4. Claude assistant (optional)
 
 Set `ANTHROPIC_API_KEY` in `.env` (from
@@ -128,11 +165,12 @@ All routes except `/auth/*`, `/health` and the Razorpay webhook need
 | `POST /auth/register/resend` | anyone | New sign-up code (60 s cooldown) |
 | `POST /auth/register/verify` | anyone | Check sign-up code, sign in |
 | `POST /auth/login` | anyone | Sign in with password |
+| `POST /auth/login/phone` | anyone | Sign in with mobile number and password |
 | `POST /auth/login/code` | anyone | Email a login code |
 | `POST /auth/login/code/verify` | anyone | Sign in with the code |
 | `POST /auth/refresh` | anyone | Swap a refresh token for new tokens |
 | `POST /auth/logout` | anyone | Revoke a refresh token |
-| `GET / PATCH /me` | signed in | Own profile (name only) |
+| `GET / PATCH /me` | signed in | Own profile (name and mobile number) |
 | `GET /salons` · `GET /salons/:id` | signed in | Browse salons with services |
 | `GET /salons/managed` | owner, admin | Salons you manage |
 | `POST /salons` · `PATCH /salons/:id` · `DELETE /salons/:id` | owner (own), admin | Manage salons |

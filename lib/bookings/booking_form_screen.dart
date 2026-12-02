@@ -54,6 +54,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
   int? _chairId; // null: any free chair
   DateTime? _start;
   bool _payOnline = false;
+  bool _whatsappOptIn = false;
 
   List<AvailableSlot>? _slots;
   String? _slotsError;
@@ -237,6 +238,7 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
         chairId: _chairId,
         customerName: _name.text.trim(),
         customerPhone: _phone.text.trim(),
+        whatsappOptIn: _whatsappOptIn,
         notes: _notes.text.trim(),
       );
       if (!mounted) return;
@@ -369,11 +371,27 @@ class _BookingFormScreenState extends State<BookingFormScreen> {
               ),
               validator: (v) {
                 final digits = (v ?? '').replaceAll(RegExp(r'[^0-9]'), '');
-                if (digits.isEmpty) return null;
-                return digits.length < 6 || digits.length > 15
+                if (digits.isEmpty) {
+                  return _whatsappOptIn
+                      ? 'Enter a phone number for WhatsApp updates.'
+                      : null;
+                }
+                return digits.length < (_whatsappOptIn ? 8 : 6) ||
+                        digits.length > 15
                     ? 'Enter a valid phone number.'
                     : null;
               },
+            ),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: _whatsappOptIn,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: const Text('Send my booking updates on WhatsApp'),
+              subtitle: const Text(
+                'We will send a confirmation to this number when your booking is confirmed.',
+              ),
+              onChanged: (value) =>
+                  setState(() => _whatsappOptIn = value ?? false),
             ),
             const SizedBox(height: AppSpacing.m),
             TextFormField(

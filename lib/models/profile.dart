@@ -25,11 +25,13 @@ class Profile {
     required this.email,
     required this.role,
     this.fullName,
+    this.phone,
   });
 
   final String id;
   final String email;
   final String? fullName;
+  final String? phone;
   final AppRole role;
 
   bool get isAdmin => role == AppRole.admin;
@@ -57,6 +59,7 @@ class Profile {
     id: json['id'] as String,
     email: (json['email'] as String?) ?? '',
     fullName: json['full_name'] as String?,
+    phone: json['phone'] as String?,
     role: AppRole.parse(json['role']),
   );
 }

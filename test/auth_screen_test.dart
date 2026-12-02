@@ -21,6 +21,19 @@ void main() {
     expect(find.text('PASSWORD'), findsNothing);
     expect(find.text('Send code'), findsOneWidget);
 
+    await tester.tap(find.text('Mobile'));
+    await tester.pumpAndSettle();
+    expect(find.text('MOBILE NUMBER'), findsOneWidget);
+    expect(find.text('PASSWORD'), findsOneWidget);
+    expect(find.text('Continue'), findsOneWidget);
+    await tester.ensureVisible(find.text('Use email instead'));
+    expect(find.text('Use email instead'), findsOneWidget);
+
+    await tester.tap(find.text('Use email instead'));
+    await tester.pumpAndSettle();
+    expect(find.text('EMAIL ADDRESS'), findsOneWidget);
+    expect(find.text('Send code'), findsOneWidget);
+
     await tester.ensureVisible(find.text('Use password instead'));
     await tester.tap(find.text('Use password instead'));
     await tester.pumpAndSettle();
@@ -36,6 +49,7 @@ void main() {
     await tester.pumpWidget(const MaterialApp(home: AuthScreen()));
 
     expect(find.text('I AM A'), findsOneWidget);
+    expect(find.text('MOBILE NUMBER'), findsOneWidget);
     expect(find.text('Customer'), findsOneWidget);
     expect(find.text('Shopkeeper'), findsOneWidget);
     // Customer is the default.

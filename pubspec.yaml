@@ -67,6 +67,12 @@ flutter:
 
   assets:
     - assets/images/unisex_logo.jpg
+    - assets/images/salon-cover-01.jpg
+    - assets/images/salon-cover-02.jpg
+    - assets/images/salon-cover-03.jpg
+    - assets/images/salon-cover-04.jpg
+    - assets/images/salon-cover-05.jpg
+    - assets/images/salon-cover-06.jpg
 
   # To add assets to your application, add an assets section, like this:
   # assets:

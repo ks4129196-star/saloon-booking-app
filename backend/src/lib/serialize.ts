@@ -8,6 +8,7 @@ import type { LiveInfo } from '../queue/live.js';
 export const profileJson = (user: User) => ({
   id: user.id,
   email: user.email,
+  phone: user.phone,
   full_name: user.fullName,
   role: user.role,
   email_verified: user.emailVerified,

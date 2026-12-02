@@ -23,6 +23,7 @@ class AuthApi {
     String password, {
     bool asShopkeeper = false,
     String? fullName,
+    String? phone,
   }) => _call(
     () => _api.postPublic('/auth/register', {
       'email': email,
@@ -30,12 +31,20 @@ class AuthApi {
       'role': asShopkeeper ? 'shopkeeper' : 'customer',
       if (fullName != null && fullName.trim().isNotEmpty)
         'full_name': fullName.trim(),
+      if (phone != null && phone.trim().isNotEmpty) 'phone': phone.trim(),
     }),
   );
 
   Future<void> login(String email, String password) => _signIn(
     () =>
         _api.postPublic('/auth/login', {'email': email, 'password': password}),
+  );
+
+  Future<void> loginWithPhone(String phone, String password) => _signIn(
+    () => _api.postPublic('/auth/login/phone', {
+      'phone': phone,
+      'password': password,
+    }),
   );
 
   /// Emails a 6-digit login code. Never creates an account.

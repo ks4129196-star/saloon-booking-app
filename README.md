@@ -12,7 +12,6 @@ Node.js server in [`backend/`](backend/).
 | Permissions | Roles: customer, salon owner, admin (checked by the server on every request) |
 | Live updates | Socket.IO: queue sizes, booked slots and bookings update without refreshing |
 | Payments | Razorpay (UPI / cards), optional; customers can always pay at the salon |
-| Assistant | Claude, called from the server so the API key never ships in the app |
 
 ## Run it on your computer
 

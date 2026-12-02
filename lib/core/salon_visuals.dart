@@ -14,8 +14,8 @@ import 'theme.dart';
 bool salonIsLive(Salon s, DateTime now) =>
     s.isOpen(now) && !s.allChairsOnBreak && s.chairs.isNotEmpty;
 
-/// A salon photo from the owner's links, or a branded placeholder when there
-/// is none or it fails to load. Loads lazily as it scrolls into view.
+/// A salon photo from the owner's links, or a bundled cover when there is none
+/// or it fails to load. Loads lazily as it scrolls into view.
 class SalonPhoto extends StatelessWidget {
   const SalonPhoto({
     super.key,
@@ -33,48 +33,59 @@ class SalonPhoto extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final url = index < salon.images.length ? salon.images[index] : null;
-    final placeholder = _Placeholder(name: salon.name, iconSize: iconSize);
+    final fallback = Image.asset(
+      _salonCoverAsset(salon.id),
+      fit: BoxFit.cover,
+      width: double.infinity,
+      height: double.infinity,
+      errorBuilder: (_, _, _) =>
+          _PhotoFallback(name: salon.name, iconSize: iconSize),
+    );
     return ClipRRect(
       borderRadius: BorderRadius.circular(radius),
       child: url == null
-          ? placeholder
+          ? fallback
           : Image.network(
               url,
               fit: BoxFit.cover,
               width: double.infinity,
               height: double.infinity,
-              loadingBuilder: (context, child, progress) => progress == null
-                  ? child
-                  : Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        placeholder,
-                        const Center(
-                          child: SizedBox(
-                            width: 22,
-                            height: 22,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-              errorBuilder: (_, _, _) => placeholder,
+              loadingBuilder: (_, child, progress) =>
+                  progress == null ? child : fallback,
+              errorBuilder: (_, _, _) => fallback,
             ),
     );
   }
 }
 
-class _Placeholder extends StatelessWidget {
-  const _Placeholder({required this.name, required this.iconSize});
+const _salonCoverAssets = [
+  'assets/images/salon-cover-01.jpg',
+  'assets/images/salon-cover-02.jpg',
+  'assets/images/salon-cover-03.jpg',
+  'assets/images/salon-cover-04.jpg',
+  'assets/images/salon-cover-05.jpg',
+  'assets/images/salon-cover-06.jpg',
+];
+
+String _salonCoverAsset(int salonId) =>
+    _salonCoverAssets[(salonId - 1).abs() % _salonCoverAssets.length];
+
+class _PhotoFallback extends StatelessWidget {
+  const _PhotoFallback({required this.name, required this.iconSize});
 
   final String name;
   final double iconSize;
 
   @override
   Widget build(BuildContext context) {
+    final initials = name
+        .trim()
+        .split(RegExp(r'\s+'))
+        .where((word) => word.isNotEmpty)
+        .take(2)
+        .map((word) => word[0])
+        .join()
+        .toUpperCase();
     return Container(
       decoration: const BoxDecoration(
         gradient: LinearGradient(
@@ -83,26 +94,15 @@ class _Placeholder extends StatelessWidget {
           colors: [Color(0xFF3A2A22), Color(0xFF1C1716), Color(0xFF0F0D0C)],
         ),
       ),
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Positioned(
-            right: -iconSize * 0.4,
-            bottom: -iconSize * 0.4,
-            child: Icon(
-              Icons.chair_alt_rounded,
-              size: iconSize * 3,
-              color: Colors.white.withValues(alpha: 0.06),
-            ),
-          ),
-          Center(
-            child: Icon(
-              Icons.content_cut_rounded,
-              size: iconSize,
-              color: const Color(0xFFE8C9A0).withValues(alpha: 0.85),
-            ),
-          ),
-        ],
+      alignment: Alignment.center,
+      child: Text(
+        initials.isEmpty ? 'BL' : initials,
+        style: TextStyle(
+          color: const Color(0xFFE8C9A0).withValues(alpha: 0.9),
+          fontSize: iconSize,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 2,
+        ),
       ),
     );
   }

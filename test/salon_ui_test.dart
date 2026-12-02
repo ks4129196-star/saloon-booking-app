@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:flutter_first_app/core/salon_visuals.dart';
 import 'package:flutter_first_app/core/theme.dart';
 import 'package:flutter_first_app/core/ui.dart';
 import 'package:flutter_first_app/models/salon.dart';
@@ -52,6 +53,48 @@ void main() {
   testWidgets('the logo asset is bundled with the app', (tester) async {
     final data = await rootBundle.load(salonLogoAsset);
     expect(data.lengthInBytes, greaterThan(0));
+  });
+
+  testWidgets('salons without photos get distinct bundled cover images', (
+    tester,
+  ) async {
+    final first = Salon.fromJson({
+      'id': 1,
+      'name': 'Glow Studio',
+      'lat': 0,
+      'lon': 0,
+      'open_min': 0,
+      'close_min': 1440,
+      'services': const [],
+    });
+    final second = Salon.fromJson({
+      'id': 2,
+      'name': 'The Royal Barber',
+      'lat': 0,
+      'lon': 0,
+      'open_min': 0,
+      'close_min': 1440,
+      'services': const [],
+    });
+    await _pumpNarrow(
+      tester,
+      Column(
+        children: [
+          SizedBox(width: 250, height: 120, child: SalonPhoto(salon: first)),
+          SizedBox(width: 250, height: 120, child: SalonPhoto(salon: second)),
+        ],
+      ),
+    );
+    final photos = tester
+        .widgetList<Image>(find.byType(Image))
+        .map((image) => (image.image as AssetImage).assetName)
+        .toList();
+    expect(photos, hasLength(2));
+    expect(photos[0], isNot(photos[1]));
+    for (final photo in photos) {
+      final data = await rootBundle.load(photo);
+      expect(data.lengthInBytes, greaterThan(0));
+    }
   });
 
   testWidgets('falls back to initials when the logo cannot load', (

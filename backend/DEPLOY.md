@@ -78,6 +78,10 @@ In Render → Environment add `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`,
 
 - **Payments**: add `RAZORPAY_KEY_ID`, `RAZORPAY_KEY_SECRET`,
   `RAZORPAY_WEBHOOK_SECRET`. **Assistant**: add `ANTHROPIC_API_KEY`.
+- **WhatsApp booking messages**: configure `WHATSAPP_ACCESS_TOKEN` and
+  `WHATSAPP_PHONE_NUMBER_ID` in Render → Environment. Add the approved customer
+  template name and language as described in
+  the [backend README](README.md#whatsapp-booking-notifications-optional).
 - **Your own domain**: Render → Settings → Custom Domains → add
   `api.yourdomain.com`, then add the CNAME record it shows at your domain
   registrar.

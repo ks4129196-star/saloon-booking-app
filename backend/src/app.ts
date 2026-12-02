@@ -31,6 +31,7 @@ export function createApp() {
       ok: database,
       database,
       payments: paymentsEnabled(),
+      whatsapp: Boolean(config.whatsapp),
       assistant: Boolean(config.anthropic),
     });
   });

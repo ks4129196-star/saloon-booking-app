@@ -1,10 +1,10 @@
 import 'package:flutter/material.dart';
 
 import '../auth/session_gate.dart' show showSignIn, signOut;
+import '../auth/mobile_number_screen.dart';
 import '../admin/admin_dashboard_screen.dart';
 import '../admin/users_screen.dart';
 import '../bookings/my_bookings_screen.dart';
-import '../claude/claude_chat_screen.dart';
 import '../core/salon_visuals.dart';
 import '../core/theme.dart';
 import '../data/favorites_store.dart';
@@ -57,7 +57,7 @@ class AppShell extends StatelessWidget {
                   )
                 : MyBookingsScreen(profile: profile),
             _FavoritesTab(profile: profile),
-            _ProfileTab(profile: profile),
+            _ProfileTab(profile: profile, onReloadProfile: onReloadProfile),
           ],
         ),
         bottomNavigationBar: NavigationBar(
@@ -205,9 +205,10 @@ class _FavoritesTab extends StatelessWidget {
 // --------------------------------- Profile -----------------------------------
 
 class _ProfileTab extends StatelessWidget {
-  const _ProfileTab({required this.profile});
+  const _ProfileTab({required this.profile, required this.onReloadProfile});
 
   final Profile profile;
+  final Future<void> Function() onReloadProfile;
 
   void _push(BuildContext context, Widget screen) =>
       Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
@@ -306,14 +307,17 @@ class _ProfileTab extends StatelessWidget {
               'Favorite salons',
               () => _currentTab.value = AppTab.favorites,
             ),
+            const SizedBox(height: AppSpacing.s),
+            tile(
+              Icons.phone_android_rounded,
+              'Mobile number',
+              () => _push(
+                context,
+                MobileNumberScreen(profile: profile, onSaved: onReloadProfile),
+              ),
+              subtitle: profile.phone ?? 'Add a number for mobile login',
+            ),
           ],
-          const SizedBox(height: AppSpacing.s),
-          tile(
-            Icons.auto_awesome_rounded,
-            'Ask Claude',
-            () => _push(context, const ClaudeChatScreen()),
-            subtitle: 'Find a salon or service by chatting',
-          ),
           if (!profile.isGuest && profile.canRunSalons) ...[
             const SizedBox(height: AppSpacing.l - 4),
             Text('FOR SALON STAFF', style: AppText.eyebrow),

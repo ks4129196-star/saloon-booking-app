@@ -80,6 +80,46 @@ describe('log in', () => {
     expect(wrong.body.error).toBe('Wrong email or password.');
   });
 
+  it('supports mobile-and-password sign-in alongside email login', async () => {
+    const phone = '+91 98765 43210';
+    await request(app).post('/auth/register').send({ email, password, phone }).expect(202);
+    await request(app)
+      .post('/auth/register/verify')
+      .send({ email, code: sentCodes.get(email) })
+      .expect(200);
+
+    const mobileLogin = await request(app)
+      .post('/auth/login/phone')
+      .send({ phone: '9876543210', password })
+      .expect(200);
+    expect(mobileLogin.body.user.phone).toBe('+919876543210');
+    await request(app).post('/auth/login').send({ email, password }).expect(200);
+  });
+
+  it('lets an existing signed-in account add a mobile number for login', async () => {
+    const user = await signUp(email);
+    const updated = await request(app)
+      .patch('/me')
+      .set(auth(user))
+      .send({ phone: '9876543210' })
+      .expect(200);
+    expect(updated.body.phone).toBe('+919876543210');
+
+    await request(app)
+      .post('/auth/login/phone')
+      .send({ phone: '+91 98765 43210', password })
+      .expect(200);
+  });
+
+  it('does not let two accounts use the same mobile number', async () => {
+    await request(app).post('/auth/register').send({ email, password, phone: '+91 98765 43210' }).expect(202);
+    const other = await request(app)
+      .post('/auth/register')
+      .send({ email: 'other@example.com', password, phone: '9876543210' })
+      .expect(409);
+    expect(other.body.error).toMatch(/already linked/);
+  });
+
   it('works with an emailed code and never creates accounts', async () => {
     await request(app).post('/auth/login/code').send({ email }).expect(404);
 

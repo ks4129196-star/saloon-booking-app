@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../core/theme.dart';
 import 'auth_api.dart';
@@ -24,6 +25,7 @@ class AuthScreen extends StatefulWidget {
 class _AuthScreenState extends State<AuthScreen> {
   final _formKey = GlobalKey<FormState>();
   final _emailController = TextEditingController();
+  final _phoneController = TextEditingController();
   final _passwordController = TextEditingController();
   final _confirmPasswordController = TextEditingController();
   final _codeController = TextEditingController();
@@ -43,16 +45,24 @@ class _AuthScreenState extends State<AuthScreen> {
 
   /// Log in with an emailed code (default) or with the password.
   bool _useCodeLogin = true;
+  bool _useMobileLogin = false;
 
   /// Whether the code being entered is a login code (else a sign-up code).
   bool _codeIsForLogin = false;
 
   bool get _isRegistering => _mode == _AuthMode.register;
-  bool get _loginWithCode => !_isRegistering && _useCodeLogin;
+  bool get _loginWithCode =>
+      !_isRegistering && !_useMobileLogin && _useCodeLogin;
+
+  bool _validMobile(String? value) {
+    final digits = (value ?? '').replaceAll(RegExp(r'[^0-9]'), '');
+    return digits.length >= 8 && digits.length <= 15;
+  }
 
   @override
   void dispose() {
     _emailController.dispose();
+    _phoneController.dispose();
     _passwordController.dispose();
     _confirmPasswordController.dispose();
     _codeController.dispose();
@@ -72,6 +82,7 @@ class _AuthScreenState extends State<AuthScreen> {
           _passwordController.text,
           asShopkeeper: _asShopkeeper,
           fullName: _nameController.text,
+          phone: _phoneController.text,
         );
         if (!mounted) return;
         setState(() {
@@ -81,6 +92,11 @@ class _AuthScreenState extends State<AuthScreen> {
         });
         _startResendCooldown();
         _showMessage('A verification code was sent to $email.');
+      } else if (_useMobileLogin) {
+        await _api.loginWithPhone(
+          _phoneController.text.trim(),
+          _passwordController.text,
+        );
       } else if (_loginWithCode) {
         await _api.sendLoginCode(email);
         if (!mounted) return;
@@ -172,6 +188,7 @@ class _AuthScreenState extends State<AuthScreen> {
     setState(() {
       _mode = mode;
       _useCodeLogin = true;
+      _useMobileLogin = false;
       _awaitingCode = false;
       _resendSeconds = 0;
       _codeController.clear();
@@ -244,6 +261,10 @@ class _AuthScreenState extends State<AuthScreen> {
                         _buildOtpForm()
                       else ...[
                         _buildModeSwitch(),
+                        if (!_isRegistering) ...[
+                          const SizedBox(height: 12),
+                          _buildLoginMethodSwitch(),
+                        ],
                         const SizedBox(height: 24),
                         _buildCredentialsForm(),
                       ],
@@ -336,6 +357,25 @@ class _AuthScreenState extends State<AuthScreen> {
     );
   }
 
+  Widget _buildLoginMethodSwitch() {
+    return SegmentedButton<bool>(
+      showSelectedIcon: false,
+      segments: const [
+        ButtonSegment(value: false, label: Text('Email')),
+        ButtonSegment(value: true, label: Text('Mobile')),
+      ],
+      selected: {_useMobileLogin},
+      onSelectionChanged: _busy
+          ? null
+          : (selection) => setState(() {
+              _useMobileLogin = selection.first;
+              _useCodeLogin = !selection.first;
+              _passwordController.clear();
+              _codeController.clear();
+            }),
+    );
+  }
+
   Widget _modeButton(String label, _AuthMode mode) {
     final selected = _mode == mode;
     return Expanded(
@@ -387,29 +427,69 @@ class _AuthScreenState extends State<AuthScreen> {
             ),
             const SizedBox(height: 19),
           ],
-          _label('EMAIL ADDRESS'),
-          const SizedBox(height: 8),
-          TextFormField(
-            controller: _emailController,
-            keyboardType: TextInputType.emailAddress,
-            textInputAction: _loginWithCode
-                ? TextInputAction.send
-                : TextInputAction.next,
-            onFieldSubmitted: (_) {
-              if (_loginWithCode) _submitCredentials();
-            },
-            autofillHints: const [AutofillHints.email],
-            decoration: _inputDecoration(
-              hint: 'you@example.com',
-              icon: Icons.mail_outline_rounded,
+          if (_isRegistering || !_useMobileLogin) ...[
+            _label('EMAIL ADDRESS'),
+            const SizedBox(height: 8),
+            TextFormField(
+              controller: _emailController,
+              keyboardType: TextInputType.emailAddress,
+              textInputAction: _loginWithCode
+                  ? TextInputAction.send
+                  : TextInputAction.next,
+              onFieldSubmitted: (_) {
+                if (_loginWithCode) _submitCredentials();
+              },
+              autofillHints: const [AutofillHints.email],
+              decoration: _inputDecoration(
+                hint: 'you@example.com',
+                icon: Icons.mail_outline_rounded,
+              ),
+              validator: (value) {
+                final email = value?.trim() ?? '';
+                return RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)
+                    ? null
+                    : 'Enter a valid email address.';
+              },
             ),
-            validator: (value) {
-              final email = value?.trim() ?? '';
-              return RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)
-                  ? null
-                  : 'Enter a valid email address.';
-            },
-          ),
+          ] else ...[
+            _label('MOBILE NUMBER'),
+            const SizedBox(height: 8),
+            TextFormField(
+              controller: _phoneController,
+              keyboardType: TextInputType.phone,
+              textInputAction: TextInputAction.next,
+              autofillHints: const [AutofillHints.telephoneNumber],
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[0-9+()\- ]')),
+              ],
+              decoration: _inputDecoration(
+                hint: '+91 98765 43210',
+                icon: Icons.phone_outlined,
+              ),
+              validator: (value) =>
+                  _validMobile(value) ? null : 'Enter a valid mobile number.',
+            ),
+          ],
+          if (_isRegistering) ...[
+            const SizedBox(height: 19),
+            _label('MOBILE NUMBER'),
+            const SizedBox(height: 8),
+            TextFormField(
+              controller: _phoneController,
+              keyboardType: TextInputType.phone,
+              textInputAction: TextInputAction.next,
+              autofillHints: const [AutofillHints.telephoneNumber],
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[0-9+()\- ]')),
+              ],
+              decoration: _inputDecoration(
+                hint: '+91 98765 43210',
+                icon: Icons.phone_outlined,
+              ),
+              validator: (value) =>
+                  _validMobile(value) ? null : 'Enter a valid mobile number.',
+            ),
+          ],
           if (!_loginWithCode) ...[
             const SizedBox(height: 19),
             _label('PASSWORD'),
@@ -491,11 +571,13 @@ class _AuthScreenState extends State<AuthScreen> {
                       : 'We’ll email you a one-time code to verify your account.'
                 : _loginWithCode
                 ? 'We’ll email you a 6-digit code. No password needed.'
+                : _useMobileLogin
+                ? 'Sign in with your mobile number and password.'
                 : 'Sign in securely with your email and password.',
             textAlign: TextAlign.center,
             style: const TextStyle(color: _muted, fontSize: 12, height: 1.5),
           ),
-          if (!_isRegistering)
+          if (!_isRegistering && !_useMobileLogin)
             TextButton(
               onPressed: _busy
                   ? null
@@ -511,6 +593,20 @@ class _AuthScreenState extends State<AuthScreen> {
                   color: _gold,
                   fontWeight: FontWeight.w600,
                 ),
+              ),
+            ),
+          if (!_isRegistering && _useMobileLogin)
+            TextButton(
+              onPressed: _busy
+                  ? null
+                  : () => setState(() {
+                      _useMobileLogin = false;
+                      _useCodeLogin = true;
+                      _passwordController.clear();
+                    }),
+              child: const Text(
+                'Use email instead',
+                style: TextStyle(color: _gold, fontWeight: FontWeight.w600),
               ),
             ),
         ],

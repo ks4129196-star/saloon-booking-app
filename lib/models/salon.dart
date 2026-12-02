@@ -275,7 +275,7 @@ class Salon {
   final SalonCategory category;
   final Set<Amenity> amenities;
 
-  /// Photo URLs; the first is the cover. Empty: show a placeholder.
+  /// Photo URLs; the first is the cover. Empty: use a bundled cover image.
   final List<String> images;
 
   /// Offers running now (the server leaves out paused and expired ones).

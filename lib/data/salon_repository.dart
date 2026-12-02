@@ -62,6 +62,9 @@ class SalonRepository {
     return profile;
   });
 
+  Future<void> updateMobileNumber(String phone) =>
+      _guard(() => _api.patch('/me', {'phone': phone}));
+
   /// Admins only.
   Future<List<Profile>> fetchProfiles() => _guard(
     () async =>
@@ -395,6 +398,7 @@ class SalonRepository {
     int? chairId,
     String? customerName,
     String? customerPhone,
+    bool whatsappOptIn = false,
     String? notes,
   }) => _guard(() async {
     final body = await _map(
@@ -406,6 +410,7 @@ class SalonRepository {
         'chair_id': ?chairId,
         'customer_name': ?customerName,
         'customer_phone': ?customerPhone,
+        'whatsapp_opt_in': whatsappOptIn,
         'notes': ?notes,
       }),
     );

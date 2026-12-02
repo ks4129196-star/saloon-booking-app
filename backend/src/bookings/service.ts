@@ -19,6 +19,7 @@ import { ApiError, badRequest, conflict, forbidden, notFound } from '../lib/erro
 import { BOOKING_WINDOW_DAYS, localParts, SLOT_MINUTES, slotsNeeded, zonedInstant } from '../lib/time.js';
 import { createOrder, paymentsEnabled } from '../payments/razorpay.js';
 import { emitBookingChanged, emitSlotChanged } from '../realtime.js';
+import { enqueueBookingConfirmation, processPendingWhatsAppNotifications } from './whatsapp.js';
 
 export const PAYMENT_HOLD_MS = 15 * 60 * 1000;
 export const MAX_UPCOMING_BOOKINGS = 5;
@@ -175,6 +176,7 @@ export interface NewBooking {
   chairId?: number;
   customerName?: string;
   customerPhone?: string;
+  whatsappOptIn?: boolean;
   notes?: string;
 }
 
@@ -289,6 +291,7 @@ export async function createBooking(user: User, input: NewBooking) {
             customerEmail: user.email,
             customerName: input.customerName ?? user.fullName ?? '',
             customerPhone: input.customerPhone ?? '',
+            whatsappOptIn: input.whatsappOptIn ?? false,
             notes: input.notes ?? '',
             slotStart: start,
             services: services.map((s) => ({ name: s.name, price: s.price, minutes: s.minutes })),
@@ -304,6 +307,7 @@ export async function createBooking(user: User, input: NewBooking) {
         await tx.bookingSlot.createMany({
           data: blocks.map((slotStart) => ({ chairId: chair.id, slotStart, bookingId: created.id })),
         });
+        await enqueueBookingConfirmation(tx, created);
         return tx.booking.findUniqueOrThrow({ where: { id: created.id }, include: bookingInclude });
       });
     } catch (error) {
@@ -330,6 +334,9 @@ export async function createBooking(user: User, input: NewBooking) {
 
   emitSlotChanged(booking.salonId, booking.slotStart, true);
   emitBookingChanged(booking);
+  void processPendingWhatsAppNotifications().catch((error) =>
+    console.error('Processing WhatsApp booking notifications failed:', error),
+  );
   return { booking, order };
 }
 
@@ -372,25 +379,34 @@ export async function cancelBooking(user: User, bookingId: string) {
 
 /** Marks a paid order's booking confirmed. Safe to call more than once. */
 export async function confirmPayment(orderId: string, paymentId: string) {
-  const booking = await prisma.booking.findUnique({ where: { razorpayOrderId: orderId } });
-  if (!booking) throw notFound('Booking not found for this payment.');
-  if (booking.paymentStatus !== PaymentStatus.unpaid) {
-    return prisma.booking.findUniqueOrThrow({ where: { id: booking.id }, include: bookingInclude });
-  }
+  const updated = await prisma.$transaction(async (tx) => {
+    const booking = await tx.booking.findUnique({ where: { razorpayOrderId: orderId } });
+    if (!booking) throw notFound('Booking not found for this payment.');
+    if (booking.paymentStatus !== PaymentStatus.unpaid) {
+      return tx.booking.findUniqueOrThrow({ where: { id: booking.id }, include: bookingInclude });
+    }
 
-  // Paid after the hold ran out or after a cancel: the chair may already be
-  // someone else's, so keep the money flagged for a refund instead.
-  const stillHeld = booking.status === BookingStatus.pending_payment;
-  const updated = await prisma.booking.update({
-    where: { id: booking.id },
-    data: {
-      status: stillHeld ? BookingStatus.confirmed : booking.status,
-      paymentStatus: stillHeld ? PaymentStatus.paid : PaymentStatus.refund_due,
-      razorpayPaymentId: paymentId,
-    },
-    include: bookingInclude,
+    // Paid after the hold ran out or after a cancel: the chair may already be
+    // someone else's, so keep the money flagged for a refund instead.
+    const stillHeld = booking.status === BookingStatus.pending_payment;
+    const result = await tx.booking.updateMany({
+      where: { id: booking.id, paymentStatus: PaymentStatus.unpaid, status: booking.status },
+      data: {
+        status: stillHeld ? BookingStatus.confirmed : booking.status,
+        paymentStatus: stillHeld ? PaymentStatus.paid : PaymentStatus.refund_due,
+        razorpayPaymentId: paymentId,
+      },
+    });
+    const confirmed = await tx.booking.findUniqueOrThrow({ where: { id: booking.id } });
+    if (result.count > 0 && stillHeld) await enqueueBookingConfirmation(tx, confirmed);
+    return tx.booking.findUniqueOrThrow({ where: { id: booking.id }, include: bookingInclude });
   });
   emitBookingChanged(updated);
+  if (updated.status === BookingStatus.confirmed) {
+    void processPendingWhatsAppNotifications().catch((error) =>
+      console.error('Processing WhatsApp booking notifications failed:', error),
+    );
+  }
   return updated;
 }
 

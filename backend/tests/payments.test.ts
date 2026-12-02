@@ -64,6 +64,37 @@ describe('online payment with Razorpay', () => {
     expect(res.body).toMatchObject({ status: 'confirmed', payment_status: 'paid' });
   });
 
+  it('queues a WhatsApp confirmation only after online payment is confirmed', async () => {
+    const customer = await signUp('whatsapp@example.com');
+    const salon = await createSalon(null, 1);
+    const response = await request(app)
+      .post('/bookings')
+      .set(auth(customer))
+      .send({
+        salon_id: salon.id,
+        slot_start: tomorrowAt(18),
+        service_ids: [salon.services[0]!.id],
+        payment_method: 'online',
+        customer_phone: '9876543210',
+        whatsapp_opt_in: true,
+      })
+      .expect(201);
+    expect(await prisma.bookingConfirmationNotification.count()).toBe(0);
+
+    await request(app)
+      .post('/payments/verify')
+      .set(auth(customer))
+      .send({
+        razorpay_order_id: response.body.payment.order_id,
+        razorpay_payment_id: 'pay_whatsapp',
+        razorpay_signature: sign(response.body.payment.order_id, 'pay_whatsapp'),
+      })
+      .expect(200);
+    expect(await prisma.bookingConfirmationNotification.findMany()).toMatchObject([
+      { recipientPhone: '9876543210', status: 'pending' },
+    ]);
+  });
+
   it('accepts the webhook only with a valid signature', async () => {
     const { payment } = await bookOnline();
     const body = JSON.stringify({

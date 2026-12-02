@@ -6,6 +6,22 @@ import { Role } from '../src/generated/prisma/enums.js';
 import { app, auth, createSalon, signUp, tomorrowAt } from './helpers.js';
 
 describe('booking a slot', () => {
+  it('does not queue a customer message without WhatsApp opt-in', async () => {
+    const customer = await signUp('no-whatsapp@example.com');
+    const salon = await createSalon();
+    await request(app)
+      .post('/bookings')
+      .set(auth(customer))
+      .send({
+        salon_id: salon.id,
+        slot_start: tomorrowAt(9),
+        service_ids: [salon.services[0]!.id],
+        customer_phone: '+91 98765 43210',
+      })
+      .expect(201);
+    expect(await prisma.bookingConfirmationNotification.count()).toBe(0);
+  });
+
   it('prices the booking on the server and marks the slots it needs taken', async () => {
     const customer = await signUp('c@example.com');
     const salon = await createSalon(null, 1);
@@ -14,7 +30,13 @@ describe('booking a slot', () => {
     const res = await request(app)
       .post('/bookings')
       .set(auth(customer))
-      .send({ salon_id: salon.id, slot_start: slot, service_ids: salon.services.map((s) => s.id) })
+      .send({
+        salon_id: salon.id,
+        slot_start: slot,
+        service_ids: salon.services.map((s) => s.id),
+        customer_phone: '+91 98765 43210',
+        whatsapp_opt_in: true,
+      })
       .expect(201);
     expect(res.body.booking).toMatchObject({
       total: 450,
@@ -26,6 +48,20 @@ describe('booking a slot', () => {
       chair_name: 'Chair 1',
     });
     expect(res.body.payment).toBeNull();
+    expect(await prisma.bookingConfirmationNotification.findMany()).toMatchObject([
+      { recipientPhone: '+91 98765 43210', status: 'pending' },
+    ]);
+
+    await request(app)
+      .post('/bookings')
+      .set(auth(customer))
+      .send({
+        salon_id: salon.id,
+        slot_start: tomorrowAt(11),
+        service_ids: salon.services.map((s) => s.id),
+        whatsapp_opt_in: true,
+      })
+      .expect(400);
 
     const taken = await request(app)
       .get('/bookings/taken-slots')

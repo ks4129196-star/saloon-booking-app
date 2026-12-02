@@ -22,7 +22,16 @@ const newBooking = z.object({
     .max(30)
     .regex(/^[0-9+()\- ]*$/, 'Enter a valid phone number.')
     .optional(),
+  whatsapp_opt_in: z.boolean().default(false),
   notes: z.string().trim().max(500).optional(),
+}).superRefine((booking, context) => {
+  if (booking.whatsapp_opt_in && !booking.customer_phone) {
+    context.addIssue({
+      code: 'custom',
+      path: ['customer_phone'],
+      message: 'Enter a phone number to receive WhatsApp booking updates.',
+    });
+  }
 });
 
 const range = z.object({
@@ -87,6 +96,7 @@ bookingsRouter.post('/', requireAuth, async (req, res) => {
     chairId: body.chair_id ?? undefined,
     customerName: body.customer_name,
     customerPhone: body.customer_phone,
+    whatsappOptIn: body.whatsapp_opt_in,
     notes: body.notes,
   });
   res.status(201).json({

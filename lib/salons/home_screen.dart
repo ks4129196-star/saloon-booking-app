@@ -202,6 +202,8 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ],
         const SizedBox(height: AppSpacing.l - 4),
+        Padding(padding: pad, child: const SectionHeader('Popular Services')),
+        const SizedBox(height: AppSpacing.s),
         SizedBox(
           height: 96,
           child: ListView(
@@ -245,7 +247,7 @@ class _HomeScreenState extends State<HomeScreen> {
             ],
           ),
         ),
-        const SizedBox(height: AppSpacing.m),
+        const SizedBox(height: AppSpacing.l - 4),
         Padding(padding: pad, child: const SectionHeader('Salon Categories')),
         const SizedBox(height: AppSpacing.s),
         Padding(
@@ -291,7 +293,7 @@ class _HomeScreenState extends State<HomeScreen> {
           )
         else
           SizedBox(
-            height: 262,
+            height: 276,
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
               padding: pad,
@@ -317,45 +319,42 @@ class _HeroBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 196,
+      height: 208,
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(AppRadius.card + 2),
         boxShadow: AppColors.cardShadow,
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF1B1B1F), Color(0xFF2B1A1C), Color(0xFF4A0F16)],
-        ),
       ),
       clipBehavior: Clip.antiAlias,
       child: Stack(
         children: [
-          Positioned(
-            right: -30,
-            bottom: -34,
-            child: Icon(
-              Icons.content_cut_rounded,
-              size: 190,
-              color: Colors.white.withValues(alpha: 0.07),
+          Positioned.fill(
+            child: Image.asset(
+              'assets/images/salon-cover-03.jpg',
+              fit: BoxFit.cover,
+            ),
+          ),
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.centerLeft,
+                  end: Alignment.centerRight,
+                  colors: [
+                    const Color(0xFF171311).withValues(alpha: 0.94),
+                    const Color(0xFF171311).withValues(alpha: 0.66),
+                    const Color(0xFF171311).withValues(alpha: 0.12),
+                  ],
+                ),
+              ),
             ),
           ),
           Positioned(
-            right: 18,
-            top: 18,
-            child: Container(
-              padding: const EdgeInsets.all(14),
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: AppColors.gold.withValues(alpha: 0.18),
-                border: Border.all(
-                  color: AppColors.gold.withValues(alpha: 0.5),
-                ),
-              ),
-              child: const Icon(
-                Icons.chair_alt_rounded,
-                color: Colors.white,
-                size: 30,
-              ),
+            right: 20,
+            top: 20,
+            child: Icon(
+              Icons.auto_awesome_rounded,
+              size: 30,
+              color: AppColors.gold.withValues(alpha: 0.9),
             ),
           ),
           Padding(
@@ -363,23 +362,24 @@ class _HeroBanner extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Container(
-                  width: 34,
-                  height: 3,
-                  decoration: BoxDecoration(
-                    color: AppColors.gold,
-                    borderRadius: BorderRadius.circular(2),
+                const Text(
+                  'A BETTER SALON EXPERIENCE',
+                  style: TextStyle(
+                    color: Color(0xFFE8C9A0),
+                    fontSize: 10,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.5,
                   ),
                 ),
                 const SizedBox(height: 10),
                 const Text(
-                  'Find the Best\nBarber Shops\nNear You',
+                  'Your next great\nlook starts here.',
                   style: TextStyle(
                     color: Colors.white,
-                    fontSize: 23,
+                    fontSize: 25,
                     height: 1.15,
                     fontWeight: FontWeight.w900,
-                    letterSpacing: -0.4,
+                    letterSpacing: -0.5,
                   ),
                 ),
                 const Spacer(),
@@ -387,7 +387,7 @@ class _HeroBanner extends StatelessWidget {
                   onPressed: onBookNow,
                   iconAlignment: IconAlignment.end,
                   icon: const Icon(Icons.arrow_forward_rounded, size: 18),
-                  label: const Text('Book Now'),
+                  label: const Text('Explore salons'),
                   style: FilledButton.styleFrom(
                     visualDensity: VisualDensity.compact,
                     padding: const EdgeInsets.symmetric(
@@ -468,29 +468,40 @@ class _CategoryCard extends StatelessWidget {
     };
     return Material(
       color: AppColors.surface,
-      borderRadius: BorderRadius.circular(16),
-      elevation: 1.5,
-      shadowColor: const Color(0x22000000),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(18),
+        side: const BorderSide(color: AppColors.divider, width: 0.7),
+      ),
+      elevation: 1,
+      shadowColor: const Color(0x18000000),
       child: InkWell(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(18),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
           child: Column(
             children: [
-              Icon(icon, color: AppColors.gold, size: 28),
-              const SizedBox(height: 4),
+              Container(
+                width: 40,
+                height: 40,
+                decoration: const BoxDecoration(
+                  color: AppColors.tint,
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, color: AppColors.gold, size: 23),
+              ),
+              const SizedBox(height: 7),
               Text(
                 '${category.label} Salon',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
                   fontWeight: FontWeight.w700,
-                  fontSize: 12.5,
+                  fontSize: 11.5,
                 ),
               ),
               Text(
-                '$count nearby',
+                '$count ${count == 1 ? 'place' : 'places'}',
                 style: const TextStyle(
                   color: AppColors.textSecondary,
                   fontSize: 11,
@@ -521,7 +532,7 @@ class NearYouCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final minPrice = salon.minPrice;
     return SizedBox(
-      width: 250,
+      width: 258,
       child: Card(
         clipBehavior: Clip.antiAlias,
         child: InkWell(
@@ -530,17 +541,57 @@ class NearYouCard extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               SizedBox(
-                height: 140,
+                height: 152,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
                     SalonPhoto(salon: salon, radius: 0),
+                    Positioned.fill(
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            begin: Alignment.topCenter,
+                            end: Alignment.bottomCenter,
+                            colors: [
+                              Colors.black.withValues(alpha: 0.06),
+                              Colors.transparent,
+                              Colors.black.withValues(alpha: 0.38),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
                     if (salonIsLive(salon, now))
                       const Positioned(left: 10, top: 10, child: LiveBadge()),
                     Positioned(
                       right: 2,
                       top: 2,
                       child: FavoriteButton(salonId: salon.id, onPhoto: true),
+                    ),
+                    Positioned(
+                      left: 10,
+                      bottom: 10,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 9,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.55),
+                          borderRadius: BorderRadius.circular(20),
+                          border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.35),
+                          ),
+                        ),
+                        child: Text(
+                          salon.category.label,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
@@ -556,7 +607,7 @@ class NearYouCard extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
                         fontWeight: FontWeight.w800,
-                        fontSize: 15,
+                        fontSize: 15.5,
                       ),
                     ),
                     const SizedBox(height: 3),
