@@ -1,42 +1,41 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 // ----------------------------- Design tokens ---------------------------------
 //
-// A luxury salon & parlour look: deep espresso-plum surfaces, a rose-gold
-// accent, soft blush highlights and serif display headings.
+// A clean, light salon look with confident red accents and soft blush surfaces.
 
 class AppColors {
-  static const bg = Color(0xFF110D0F);
-  static const surface = Color(0xFF1A1417);
-  static const card = Color(0xFF231B1F);
-  static const cardHigh = Color(0xFF2D2328);
+  static const bg = Color(0xFFFAF8F8);
+  static const surface = Color(0xFFFFFFFF);
+  static const card = Color(0xFFFFFFFF);
+  static const cardHigh = Color(0xFFF4EEF0);
 
-  /// The brand accent (rose gold). Kept as `gold` so every screen shares it.
-  static const gold = Color(0xFFE3B48F);
-  static const goldDeep = Color(0xFFB9805F);
-  static const blush = Color(0xFFF4D8CB);
-  static const onGold = Color(0xFF2B1810);
+  /// Kept as `gold` so existing screens can share the brand accent.
+  static const gold = Color(0xFFE31837);
+  static const goldDeep = Color(0xFFB8132B);
+  static const blush = Color(0xFFFFE2E7);
+  static const onGold = Color(0xFFFFFFFF);
 
-  static const error = Color(0xFFF0767E);
-  static const success = Color(0xFF62D2A2);
-  static const warning = Color(0xFFF2B863);
-  static const info = Color(0xFF94BCF2);
-  static const textPrimary = Color(0xFFF8F1EC);
-  static const textSecondary = Color(0xFFAE9EA5);
-  static const divider = Color(0xFF3A2E34);
+  static const error = Color(0xFFD9233D);
+  static const success = Color(0xFF16845B);
+  static const warning = Color(0xFFAD6900);
+  static const info = Color(0xFF3975BD);
+  static const textPrimary = Color(0xFF211A1D);
+  static const textSecondary = Color(0xFF756B70);
+  static const divider = Color(0xFFEEE7EA);
 
-  /// Rose-gold sheen for primary highlights (token numbers, monograms).
+  /// Red brand gradient for primary actions and selected states.
   static const brandGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [Color(0xFFF4D2B8), gold, goldDeep],
+    colors: [Color(0xFFF52344), gold, goldDeep],
   );
 
-  /// Soft plum wash for hero panels.
+  /// Soft blush wash for hero panels.
   static const heroGradient = LinearGradient(
     begin: Alignment.topLeft,
     end: Alignment.bottomRight,
-    colors: [Color(0xFF3A2430), Color(0xFF241A20), Color(0xFF1A1417)],
+    colors: [Color(0xFFFFEEF1), Color(0xFFFFF7F5), surface],
   );
 }
 
@@ -54,7 +53,7 @@ class AppSpacing {
   static const double xl = 32;
 }
 
-/// Serif display type for titles, prices and token numbers.
+/// Display type for titles, prices and token numbers.
 class AppText {
   static const _serif = 'Georgia';
   static const _serifFallback = ['Noto Serif', 'serif', 'Times New Roman'];
@@ -88,13 +87,13 @@ class AppText {
 }
 
 ThemeData buildAppTheme() {
-  final base = ThemeData(brightness: Brightness.dark, useMaterial3: true);
+  final base = ThemeData(brightness: Brightness.light, useMaterial3: true);
   final roundedButton = RoundedRectangleBorder(
     borderRadius: BorderRadius.circular(AppRadius.button),
   );
   return base.copyWith(
     scaffoldBackgroundColor: AppColors.bg,
-    colorScheme: const ColorScheme.dark(
+    colorScheme: const ColorScheme.light(
       primary: AppColors.gold,
       onPrimary: AppColors.onGold,
       secondary: AppColors.blush,
@@ -119,7 +118,8 @@ ThemeData buildAppTheme() {
     cardTheme: CardThemeData(
       color: AppColors.card,
       surfaceTintColor: Colors.transparent,
-      elevation: 0,
+      elevation: 1,
+      shadowColor: const Color(0x14000000),
       margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadius.card),
@@ -273,6 +273,14 @@ ThemeData buildAppTheme() {
     ),
     progressIndicatorTheme: const ProgressIndicatorThemeData(
       color: AppColors.gold,
+    ),
+    navigationBarTheme: NavigationBarThemeData(
+      backgroundColor: AppColors.surface,
+      indicatorColor: AppColors.gold.withValues(alpha: 0.12),
+      elevation: 0,
+      labelTextStyle: const WidgetStatePropertyAll(
+        TextStyle(fontWeight: FontWeight.w600, fontSize: 11),
+      ),
     ),
     listTileTheme: const ListTileThemeData(
       iconColor: AppColors.textSecondary,

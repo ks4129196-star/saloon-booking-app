@@ -1,6 +1,7 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 
 import '../core/theme.dart';
 import 'auth_api.dart';
@@ -217,7 +218,7 @@ class _AuthScreenState extends State<AuthScreen> {
                             ? 'Your best look starts here.'
                             : 'Welcome back.',
                         style: const TextStyle(
-                          color: Colors.white,
+                          color: AppColors.textPrimary,
                           fontSize: 32,
                           height: 1.15,
                           fontWeight: FontWeight.w700,
@@ -297,7 +298,7 @@ class _AuthScreenState extends State<AuthScreen> {
             Text(
               'SALONÉ',
               style: TextStyle(
-                color: Colors.white,
+                color: AppColors.textPrimary,
                 letterSpacing: 2.4,
                 fontWeight: FontWeight.w800,
                 fontSize: 16,
@@ -568,7 +569,9 @@ class _AuthScreenState extends State<AuthScreen> {
                 Text(
                   title,
                   style: TextStyle(
-                    color: selected ? Colors.white : const Color(0xFFD0D0D6),
+                    color: selected
+                        ? AppColors.textPrimary
+                        : AppColors.textSecondary,
                     fontWeight: FontWeight.w700,
                     fontSize: 14,
                   ),
@@ -595,19 +598,22 @@ class _AuthScreenState extends State<AuthScreen> {
           autofocus: true,
           keyboardType: TextInputType.number,
           textInputAction: TextInputAction.done,
+          autofillHints: const [AutofillHints.oneTimeCode],
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           maxLength: 6,
           onSubmitted: (_) => _verifyCode(),
           textAlign: TextAlign.center,
+          cursorColor: _gold,
           style: const TextStyle(
-            color: Colors.white,
-            fontSize: 28,
-            letterSpacing: 14,
+            color: AppColors.textPrimary,
+            fontSize: 26,
+            letterSpacing: 12,
             fontWeight: FontWeight.w700,
           ),
           decoration: _inputDecoration(
             hint: '------',
             icon: Icons.verified_user_outlined,
-          ).copyWith(counterText: ''),
+          ).copyWith(fillColor: AppColors.cardHigh, counterText: ''),
         ),
         const SizedBox(height: 20),
         _primaryButton(

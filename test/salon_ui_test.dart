@@ -1,6 +1,6 @@
 // The salon look must fit a small phone (320 px wide) without overflowing.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 

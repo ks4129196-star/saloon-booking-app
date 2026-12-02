@@ -13,7 +13,7 @@
 // The server checks the role on every request.
 // =============================================================================
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'auth/session_gate.dart';
 import 'core/theme.dart';
