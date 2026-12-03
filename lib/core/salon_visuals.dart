@@ -1,7 +1,7 @@
 // BarberLive building blocks shared by the customer screens: salon photos,
 // the Live badge, live chair pill, favourite heart, ratings and headers.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../auth/session_gate.dart' show showSignIn;
 import '../data/favorites_store.dart';

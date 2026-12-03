@@ -1,6 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import '../core/theme.dart';
@@ -699,9 +699,12 @@ class _AuthScreenState extends State<AuthScreen> {
           autofocus: true,
           keyboardType: TextInputType.number,
           textInputAction: TextInputAction.done,
+          autofillHints: const [AutofillHints.oneTimeCode],
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
           maxLength: 6,
           onSubmitted: (_) => _verifyCode(),
           textAlign: TextAlign.center,
+          cursorColor: _gold,
           style: const TextStyle(
             color: AppColors.textPrimary,
             fontSize: 28,
@@ -711,7 +714,7 @@ class _AuthScreenState extends State<AuthScreen> {
           decoration: _inputDecoration(
             hint: '------',
             icon: Icons.verified_user_outlined,
-          ).copyWith(counterText: ''),
+          ).copyWith(fillColor: AppColors.cardHigh, counterText: ''),
         ),
         const SizedBox(height: 20),
         _primaryButton(

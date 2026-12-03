@@ -1,7 +1,7 @@
 // Shared building blocks for the salon look: monograms, section headers,
 // stat tiles and hero panels.
 
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'theme.dart';
 
@@ -9,7 +9,7 @@ import 'theme.dart';
 const salonLogoAsset = 'assets/images/unisex_logo.jpg';
 
 /// A salon's logo on a rounded tile. Falls back to the salon's initials on
-/// rose gold if the image cannot be loaded.
+/// the brand gradient if the image cannot be loaded.
 class BrandMonogram extends StatelessWidget {
   const BrandMonogram({
     super.key,
@@ -204,7 +204,7 @@ class StatTile extends StatelessWidget {
   }
 }
 
-/// A plum-washed panel with a rose-gold hairline, for page headers.
+/// A soft blush panel with a red hairline, for page headers.
 class HeroPanel extends StatelessWidget {
   const HeroPanel({super.key, required this.child, this.padding});
 
