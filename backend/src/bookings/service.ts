@@ -10,7 +10,7 @@
 //     more than MAX_UPCOMING_BOOKINGS upcoming ones
 // Online payments hold the blocks as `pending_payment` for 15 minutes.
 
-import { canManageSalon } from '../auth/rbac.js';
+import { canManageSalon, hasSalonAccess } from '../auth/rbac.js';
 import { prisma } from '../db.js';
 import type { Chair, Prisma, Salon, User } from '../generated/prisma/client.js';
 import { BookingStatus, PaymentMethod, PaymentStatus, TokenStatus } from '../generated/prisma/enums.js';
@@ -29,6 +29,7 @@ const holdCutoff = () => new Date(Date.now() - PAYMENT_HOLD_MS);
 export const bookingInclude = {
   salon: { select: { name: true } },
   chair: { select: { name: true } },
+  review: { select: { rating: true } },
 } as const;
 
 /** Bookings that occupy their time right now. */
@@ -213,6 +214,9 @@ export async function createBooking(user: User, input: NewBooking) {
     include: { chairs: { orderBy: { id: 'asc' } } },
   });
   if (!salon) throw notFound('This salon no longer exists.');
+  if (!(await hasSalonAccess(salon.id))) {
+    throw conflict('This salon is temporarily not accepting bookings. Please choose another salon.');
+  }
 
   const serviceIds = [...new Set(input.serviceIds)];
   if (serviceIds.length === 0) throw badRequest('Select at least one service.');

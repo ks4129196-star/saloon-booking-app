@@ -234,7 +234,7 @@ describe('admin: full access', () => {
     }
 
     const stats = await request(app).get('/admin/stats').set(auth(admin)).expect(200);
-    expect(stats.body.users).toEqual({ customer: 1, owner: 1, admin: 1, total: 3 });
+    expect(stats.body.users).toEqual({ customer: 1, owner: 1, staff: 0, admin: 1, total: 3 });
     expect(stats.body.salons).toEqual({ total: 1, without_owner: 0 });
     expect(stats.body.bookings.confirmed).toBe(1);
 

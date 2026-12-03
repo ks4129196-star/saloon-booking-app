@@ -17,6 +17,7 @@ import '../models/salon.dart';
 import '../owner/manage_salons_screen.dart';
 import '../owner/staff_dashboard_screen.dart';
 import '../queue/queue_widgets.dart';
+import '../reports/reports_screen.dart';
 import 'chair_widgets.dart';
 import 'salon_detail_page.dart';
 
@@ -25,6 +26,7 @@ enum SortBy { nearest, leastWait }
 enum _MenuAction {
   signIn,
   bookings,
+  reports,
   dashboard,
   manageSalons,
   admin,
@@ -487,6 +489,8 @@ class _HomeScreenState extends State<HomeScreen> {
         showSignIn(context);
       case _MenuAction.bookings:
         _push(MyBookingsScreen(profile: widget.profile));
+      case _MenuAction.reports:
+        _push(ReportsScreen(profile: widget.profile));
       case _MenuAction.dashboard:
         openStaffDashboard(context, widget.profile);
       case _MenuAction.manageSalons:
@@ -564,6 +568,15 @@ class _HomeScreenState extends State<HomeScreen> {
                 onTap: () {
                   Navigator.pop(context);
                   _onMenu(_MenuAction.bookings);
+                },
+              ),
+            if (!widget.profile.isGuest)
+              ListTile(
+                leading: const Icon(Icons.support_agent_rounded),
+                title: const Text('Help & reports'),
+                onTap: () {
+                  Navigator.pop(context);
+                  _onMenu(_MenuAction.reports);
                 },
               ),
             if (!widget.profile.isGuest && widget.profile.canRunSalons)
@@ -1171,6 +1184,14 @@ class _AccountMenu extends StatelessWidget {
             child: ListTile(
               leading: Icon(Icons.event_note_rounded),
               title: Text('My bookings'),
+            ),
+          ),
+        if (!profile.isGuest)
+          const PopupMenuItem(
+            value: _MenuAction.reports,
+            child: ListTile(
+              leading: Icon(Icons.support_agent_rounded),
+              title: Text('Help & reports'),
             ),
           ),
         if (!profile.isGuest && profile.canRunSalons)

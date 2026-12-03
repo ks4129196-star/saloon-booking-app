@@ -1,5 +1,6 @@
 import '../core/api_client.dart';
 import '../models/admin_stats.dart';
+import '../models/business.dart';
 import '../models/profile.dart';
 import '../models/salon.dart';
 
@@ -78,6 +79,46 @@ class SalonRepository {
     () async => AdminStats.fromJson(await _map(_api.get('/admin/stats'))),
   );
 
+  Future<List<SubscriptionRecord>> fetchAdminSubscriptions() => _guard(
+    () async =>
+        (await _list(_api.get('/admin/subscriptions')))
+            .map(SubscriptionRecord.fromJson)
+            .toList(),
+  );
+
+  Future<void> updateAdminSubscription(
+    int salonId, {
+    required String status,
+    DateTime? trialEndsAt,
+    DateTime? currentPeriodEnd,
+    String? note,
+  }) => _guard(
+    () => _api.patch('/admin/subscriptions/$salonId', {
+      'status': status,
+      'trial_ends_at': ?trialEndsAt?.toUtc().toIso8601String(),
+      'current_period_end': ?currentPeriodEnd?.toUtc().toIso8601String(),
+      'admin_note': ?note,
+    }),
+  );
+
+  Future<List<ReportRecord>> fetchAdminReports({String? status}) => _guard(
+    () async =>
+        (await _list(_api.get('/admin/reports', query: {'status': ?status})))
+            .map(ReportRecord.fromJson)
+            .toList(),
+  );
+
+  Future<void> updateReport(
+    String id, {
+    required String status,
+    String? adminNotes,
+  }) => _guard(
+    () => _api.patch('/admin/reports/$id', {
+      'status': status,
+      'admin_notes': ?adminNotes,
+    }),
+  );
+
   /// Admin only: bookings across every salon, newest first. [status] is
   /// `confirmed`, `pending_payment`, `cancelled` or `expired`.
   Future<List<Booking>> fetchAllBookings({String? status}) => _guard(
@@ -107,6 +148,50 @@ class SalonRepository {
 
   Future<Salon> fetchSalon(int id) => _guard(
     () async => Salon.fromJson(await _map(_api.getPublic('/salons/$id'))),
+  );
+
+  Future<SalonAnalytics> fetchSalonAnalytics(int id) => _guard(
+    () async =>
+        SalonAnalytics.fromJson(await _map(_api.get('/salons/$id/analytics'))),
+  );
+
+  Future<List<SalonReview>> fetchSalonReviews(int id) => _guard(
+    () async =>
+        (await _list(_api.getPublic('/salons/$id/reviews')))
+            .map(SalonReview.fromJson)
+            .toList(),
+  );
+
+  Future<void> submitBookingReview(
+    String bookingId, {
+    required int rating,
+    required String comment,
+  }) => _guard(
+    () => _api.post('/bookings/$bookingId/review', {
+      'rating': rating,
+      'comment': comment,
+    }),
+  );
+
+  Future<List<ReportRecord>> fetchMyReports() => _guard(
+    () async =>
+        (await _list(_api.get('/reports/mine')))
+            .map(ReportRecord.fromJson)
+            .toList(),
+  );
+
+  Future<void> submitReport({
+    required String subject,
+    required String message,
+    int? salonId,
+    String? bookingId,
+  }) => _guard(
+    () => _api.post('/reports', {
+      'subject': subject,
+      'message': message,
+      'salon_id': ?salonId,
+      'booking_id': ?bookingId,
+    }),
   );
 
   Future<int> createSalon(SalonDraft draft) => _guard(() async {
@@ -167,9 +252,10 @@ class SalonRepository {
   // Owner or admin only. Staff run the queue and chairs at the salon.
 
   Future<List<StaffMember>> fetchStaff(int salonId) => _guard(
-    () async => (await _list(
-      _api.get('/salons/$salonId/staff'),
-    )).map(StaffMember.fromJson).toList(),
+    () async =>
+        (await _list(_api.get('/salons/$salonId/staff')))
+            .map(StaffMember.fromJson)
+            .toList(),
   );
 
   /// Adds the account with [email] as staff. It must already exist.

@@ -8,12 +8,13 @@ import 'package:http/http.dart' as http;
 /// Address of the Salon Finder API (the `backend/` folder).
 ///
 /// Pass `--dart-define=API_URL=https://api.yourdomain.com` for real builds.
-/// The default reaches a server running on this computer; the Android
-/// emulator sees this computer as 10.0.2.2.
-const apiUrl = String.fromEnvironment(
-  'API_URL',
-  defaultValue: 'http://localhost:4000',
-);
+/// The Android emulator reaches the development computer through 10.0.2.2.
+const _configuredApiUrl = String.fromEnvironment('API_URL');
+final apiUrl = _configuredApiUrl.isNotEmpty
+    ? _configuredApiUrl
+    : !kIsWeb && defaultTargetPlatform == TargetPlatform.android
+    ? 'http://10.0.2.2:4000'
+    : 'http://localhost:4000';
 
 class ApiException implements Exception {
   const ApiException(this.message, {this.status, this.code});

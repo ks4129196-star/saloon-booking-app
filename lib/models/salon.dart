@@ -272,6 +272,8 @@ class Booking {
     this.customerName = '',
     this.customerPhone = '',
     this.notes = '',
+    this.reviewed = false,
+    this.reviewRating,
   });
 
   final String id;
@@ -285,6 +287,8 @@ class Booking {
   final String customerName;
   final String customerPhone;
   final String notes;
+  final bool reviewed;
+  final int? reviewRating;
   final DateTime slotStart; // local time
   final List<BookedService> services;
   final int total;
@@ -337,6 +341,8 @@ class Booking {
       customerName: (json['customer_name'] as String?) ?? '',
       customerPhone: (json['customer_phone'] as String?) ?? '',
       notes: (json['notes'] as String?) ?? '',
+      reviewed: json['reviewed'] == true,
+      reviewRating: (json['review_rating'] as num?)?.toInt(),
     );
   }
 }
@@ -444,6 +450,8 @@ class QueueToken {
     this.ahead,
     this.estimatedStart,
     this.startedAt,
+    this.finishedAt,
+    this.createdAt,
   });
 
   final String id;
@@ -467,6 +475,8 @@ class QueueToken {
   /// When this token should get a chair (local time).
   final DateTime? estimatedStart;
   final DateTime? startedAt;
+  final DateTime? finishedAt;
+  final DateTime? createdAt;
 
   String get label => '#$number';
 
@@ -510,6 +520,8 @@ class QueueToken {
       ahead: (json['ahead'] as num?)?.toInt(),
       estimatedStart: time('estimated_start'),
       startedAt: time('started_at'),
+      finishedAt: time('finished_at'),
+      createdAt: time('created_at'),
     );
   }
 }

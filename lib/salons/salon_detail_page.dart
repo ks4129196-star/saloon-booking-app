@@ -9,6 +9,7 @@ import '../core/realtime.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../data/salon_repository.dart';
+import '../models/business.dart';
 import '../models/profile.dart';
 import '../models/salon.dart';
 import '../owner/salon_editor_screen.dart';
@@ -50,6 +51,8 @@ class _SalonDetailPageState extends State<SalonDetailPage> {
   late final Timer _clock;
 
   QueueView? _queue;
+  List<SalonReview>? _reviews;
+  String? _reviewsError;
   QueueToken? _myToken; // the signed-in customer's token here, if any
   bool _joining = false;
 
@@ -57,6 +60,7 @@ class _SalonDetailPageState extends State<SalonDetailPage> {
   void initState() {
     super.initState();
     _loadQueue();
+    _loadReviews();
     _live = Realtime.instance.events.listen((event) {
       if (event.type == 'token:changed') {
         _scheduleQueueReload();
@@ -95,6 +99,20 @@ class _SalonDetailPageState extends State<SalonDetailPage> {
       });
     } on RepositoryException {
       // The queue card stays as it was; the next update retries.
+    }
+  }
+
+  Future<void> _loadReviews() async {
+    try {
+      final reviews = await _repository.fetchSalonReviews(s.id);
+      if (!mounted) return;
+      setState(() {
+        _reviews = reviews;
+        _reviewsError = null;
+      });
+    } on RepositoryException catch (error) {
+      if (!mounted) return;
+      setState(() => _reviewsError = error.message);
     }
   }
 
@@ -488,6 +506,104 @@ class _SalonDetailPageState extends State<SalonDetailPage> {
                     .toList(),
               ),
             ],
+
+            const SizedBox(height: AppSpacing.l),
+            Row(
+              children: [
+                Expanded(
+                  child: Text('Customer reviews', style: AppText.display(21)),
+                ),
+                if (s.reviews > 0) ...[
+                  const Icon(
+                    Icons.star_rounded,
+                    color: AppColors.warning,
+                    size: 19,
+                  ),
+                  const SizedBox(width: 3),
+                  Text(
+                    '${s.rating} (${s.reviews})',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                ],
+              ],
+            ),
+            const SizedBox(height: AppSpacing.s),
+            if (_reviews == null && _reviewsError == null)
+              const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(AppSpacing.m),
+                  child: CircularProgressIndicator(),
+                ),
+              )
+            else if (_reviewsError != null)
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      _reviewsError!,
+                      style: const TextStyle(color: AppColors.textSecondary),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: _loadReviews,
+                    child: const Text('Retry'),
+                  ),
+                ],
+              )
+            else if (_reviews!.isEmpty)
+              const Text(
+                'No reviews yet. Customers can review after a completed appointment.',
+                style: AppText.muted,
+              )
+            else
+              for (final review in _reviews!.take(6))
+                Card(
+                  margin: const EdgeInsets.only(bottom: AppSpacing.s),
+                  child: Padding(
+                    padding: const EdgeInsets.all(AppSpacing.m),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.verified_user_outlined,
+                              color: AppColors.success,
+                              size: 17,
+                            ),
+                            const SizedBox(width: AppSpacing.s),
+                            Expanded(
+                              child: Text(
+                                review.customerName,
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                            for (var i = 1; i <= 5; i++)
+                              Icon(
+                                i <= review.rating
+                                    ? Icons.star_rounded
+                                    : Icons.star_outline_rounded,
+                                size: 16,
+                                color: AppColors.warning,
+                              ),
+                          ],
+                        ),
+                        if (review.comment.isNotEmpty) ...[
+                          const SizedBox(height: AppSpacing.s),
+                          Text(review.comment),
+                        ],
+                        const SizedBox(height: AppSpacing.xs),
+                        Text(
+                          fmtDay(review.createdAt, now),
+                          style: AppText.muted,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
 
             // Services
             const SizedBox(height: AppSpacing.l),

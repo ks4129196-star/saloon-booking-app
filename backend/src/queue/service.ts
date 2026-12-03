@@ -11,7 +11,7 @@
 //   - staff call, start, finish or mark tokens as no-shows; customers cancel
 //     their own
 
-import { canRunSalon } from '../auth/rbac.js';
+import { canRunSalon, hasSalonAccess } from '../auth/rbac.js';
 import { prisma } from '../db.js';
 import type { QueueToken, User } from '../generated/prisma/client.js';
 import { ChairStatus, TokenStatus } from '../generated/prisma/enums.js';
@@ -84,6 +84,9 @@ export interface JoinRequest {
  */
 export async function joinQueue(salonId: number, customer: User | null, request: JoinRequest) {
   const salon = await loadSalon(salonId);
+  if (!(await hasSalonAccess(salon.id))) {
+    throw conflict('This salon is temporarily not accepting walk-ins.');
+  }
   const now = new Date();
 
   if (!isOpenAt(salon, now)) throw conflict('The salon is closed right now. The queue opens when it does.');

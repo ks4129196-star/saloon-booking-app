@@ -55,12 +55,29 @@ export function canManageSalon(user: User, salon: { ownerId: string | null }): b
  * plus the staff added to it. Staff cannot edit the salon itself.
  */
 export async function canRunSalon(user: User, salon: { id: number; ownerId: string | null }): Promise<boolean> {
-  if (canManageSalon(user, salon)) return true;
+  if (user.role === Role.admin) return true;
+  if (user.role === Role.owner && salon.ownerId === user.id) return hasSalonAccess(salon.id);
   if (user.role !== Role.staff) return false;
   const member = await prisma.salonStaff.findUnique({
     where: { salonId_userId: { salonId: salon.id, userId: user.id } },
   });
-  return member !== null;
+  return member !== null && (await hasSalonAccess(salon.id));
+}
+
+/** A salon can operate during its free trial or a current admin-approved period. */
+export async function hasSalonAccess(salonId: number): Promise<boolean> {
+  const subscription = await prisma.salonSubscription.findUnique({
+    where: { salonId },
+    select: { status: true, trialEndsAt: true, currentPeriodEnd: true },
+  });
+  if (!subscription) return false;
+  const now = new Date();
+  return (
+    (subscription.status === 'trial' && subscription.trialEndsAt > now) ||
+    (subscription.status === 'active' &&
+      subscription.currentPeriodEnd !== null &&
+      subscription.currentPeriodEnd > now)
+  );
 }
 
 /**

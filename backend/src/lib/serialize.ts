@@ -69,7 +69,11 @@ export const salonJson = (salon: Salon & { services?: Service[]; chairs?: Chair[
 });
 
 export const bookingJson = (
-  booking: Booking & { salon?: { name: string }; chair?: { name: string } | null },
+  booking: Booking & {
+    salon?: { name: string };
+    chair?: { name: string } | null;
+    review?: { rating: number } | null;
+  },
 ) => ({
   id: booking.id,
   salon_id: booking.salonId,
@@ -87,6 +91,8 @@ export const bookingJson = (
   status: booking.status,
   payment_method: booking.paymentMethod,
   payment_status: booking.paymentStatus,
+  reviewed: booking.review != null,
+  review_rating: booking.review?.rating ?? null,
 });
 
 type TokenWithChair = QueueToken & { chair?: { name: string } | null; salon?: { name: string } };

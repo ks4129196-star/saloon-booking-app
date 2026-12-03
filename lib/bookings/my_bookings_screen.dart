@@ -7,6 +7,7 @@ import '../core/theme.dart';
 import '../data/salon_repository.dart';
 import '../models/profile.dart';
 import '../models/salon.dart';
+import '../reports/reports_screen.dart';
 
 class MyBookingsScreen extends StatefulWidget {
   const MyBookingsScreen({super.key, required this.profile});
@@ -67,6 +68,76 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
     }
   }
 
+  Future<void> _review(Booking booking) async {
+    var rating = 5;
+    final comment = TextEditingController();
+    try {
+      final result = await showDialog<(int, String)>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, setDialogState) => AlertDialog(
+            title: const Text('Rate your visit'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    for (var star = 1; star <= 5; star++)
+                      IconButton(
+                        tooltip: '$star star${star == 1 ? '' : 's'}',
+                        onPressed: () => setDialogState(() => rating = star),
+                        icon: Icon(
+                          star <= rating
+                              ? Icons.star_rounded
+                              : Icons.star_outline_rounded,
+                          color: AppColors.warning,
+                          size: 31,
+                        ),
+                      ),
+                  ],
+                ),
+                TextField(
+                  controller: comment,
+                  maxLength: 1000,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Your review (optional)',
+                    hintText: 'Tell others about your experience',
+                  ),
+                ),
+              ],
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Not now'),
+              ),
+              ElevatedButton(
+                onPressed: () =>
+                    Navigator.pop(context, (rating, comment.text.trim())),
+                child: const Text('Submit review'),
+              ),
+            ],
+          ),
+        ),
+      );
+      if (result == null || !mounted) return;
+      await _repository.submitBookingReview(
+        booking.id,
+        rating: result.$1,
+        comment: result.$2,
+      );
+      if (!mounted) return;
+      showAppMessage(context, 'Thanks for sharing your experience.');
+      await _load();
+    } on RepositoryException catch (error) {
+      if (mounted) showAppMessage(context, error.message);
+    } finally {
+      comment.dispose();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
@@ -77,7 +148,21 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
     final past = bookings?.where((b) => !b.isUpcoming(now)).toList() ?? [];
 
     return Scaffold(
-      appBar: AppBar(title: const Text('My bookings')),
+      appBar: AppBar(
+        title: const Text('My bookings'),
+        actions: [
+          IconButton(
+            tooltip: 'Help and reports',
+            icon: const Icon(Icons.support_agent_rounded),
+            onPressed: () => Navigator.push(
+              context,
+              MaterialPageRoute<void>(
+                builder: (_) => ReportsScreen(profile: widget.profile),
+              ),
+            ),
+          ),
+        ],
+      ),
       body: SafeArea(
         child: bookings == null
             ? Center(
@@ -113,12 +198,18 @@ class _MyBookingsScreenState extends State<MyBookingsScreen> {
                           now: now,
                           title: b.salonName,
                           onCancel: () => _cancel(b),
+                          onReview: () => _review(b),
                         ),
                     ],
                     if (past.isNotEmpty) ...[
                       const _SectionTitle('Past & cancelled'),
                       for (final b in past)
-                        BookingTile(booking: b, now: now, title: b.salonName),
+                        BookingTile(
+                          booking: b,
+                          now: now,
+                          title: b.salonName,
+                          onReview: () => _review(b),
+                        ),
                     ],
                   ],
                 ),
@@ -158,12 +249,14 @@ class BookingTile extends StatelessWidget {
     required this.now,
     required this.title,
     this.onCancel,
+    this.onReview,
   });
 
   final Booking booking;
   final DateTime now;
   final String title;
   final VoidCallback? onCancel;
+  final VoidCallback? onReview;
 
   @override
   Widget build(BuildContext context) {
@@ -234,6 +327,27 @@ class BookingTile extends StatelessWidget {
                         foregroundColor: AppColors.error,
                       ),
                       child: const Text('Cancel booking'),
+                    ),
+                  if (onReview != null &&
+                      !b.cancelled &&
+                      !b.isUpcoming(now) &&
+                      !b.reviewed)
+                    TextButton.icon(
+                      onPressed: onReview,
+                      icon: const Icon(Icons.star_outline_rounded, size: 17),
+                      label: const Text('Review'),
+                    ),
+                  if (b.reviewed)
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(
+                          Icons.star_rounded,
+                          size: 17,
+                          color: AppColors.warning,
+                        ),
+                        Text('${b.reviewRating ?? ''}'),
+                      ],
                     ),
                 ],
               ),

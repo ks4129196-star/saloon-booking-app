@@ -6,16 +6,30 @@ import {
   canRunSalon,
   currentUser,
   demoteStaffWithoutSalons,
+  hasSalonAccess,
   requireAuth,
   requireRole,
 } from '../auth/rbac.js';
 import { prisma } from '../db.js';
-import { ChairStatus, Role } from '../generated/prisma/enums.js';
+import type { Prisma } from '../generated/prisma/client.js';
+import {
+  BookingStatus,
+  ChairStatus,
+  PaymentStatus,
+  Role,
+  SubscriptionStatus,
+  TokenStatus,
+} from '../generated/prisma/enums.js';
 import { activeBookingWhere, availableSlots, bookingsOutsideHours } from '../bookings/service.js';
 import { loadLive, loadLiveOne, type SalonWithDetails } from '../queue/live.js';
 import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { chairJson, serviceJson, salonJson, staffMemberJson } from '../lib/serialize.js';
-import { isValidTimeZone, SLOT_MINUTES } from '../lib/time.js';
+import {
+  isValidTimeZone,
+  localDate,
+  SLOT_MINUTES,
+  zonedInstant,
+} from '../lib/time.js';
 import { emitSalonChanged, emitSalonDeleted } from '../realtime.js';
 
 const salonFields = z
@@ -70,6 +84,12 @@ async function loadManagedSalon(req: Express.Request, id: number) {
   const salon = await prisma.salon.findUnique({ where: { id } });
   if (!salon) throw notFound('This salon no longer exists.');
   if (!canManageSalon(currentUser(req), salon)) throw forbidden();
+  if (
+    currentUser(req).role !== Role.admin &&
+    !(await hasSalonAccess(salon.id))
+  ) {
+    throw forbidden('This salon subscription is inactive. Contact support to restore access.');
+  }
   return salon;
 }
 
@@ -136,6 +156,129 @@ salonsRouter.get('/:id', async (req, res) => {
   res.json(salonJson(salon, await loadLiveOne(salon)));
 });
 
+salonsRouter.get('/:id/analytics', requireAuth, async (req, res) => {
+  const salonId = idParam(req.params.id);
+  const salon = await prisma.salon.findUnique({
+    where: { id: salonId },
+    select: { id: true, ownerId: true, timezone: true },
+  });
+  if (!salon) throw notFound('This salon no longer exists.');
+  const user = currentUser(req);
+  if (!canManageSalon(user, salon) && !(await canRunSalon(user, salon))) {
+    throw forbidden();
+  }
+
+  const now = new Date();
+  const todayStart = zonedInstant(
+    localDate(now, salon.timezone),
+    0,
+    salon.timezone,
+  );
+  const weekStart = new Date(now.getTime() - 7 * 86_400_000);
+  const monthStart = new Date(now.getTime() - 30 * 86_400_000);
+  const [bookings, walkIns] = await Promise.all([
+    prisma.booking.findMany({
+      where: {
+        salonId,
+        slotStart: { gte: monthStart, lt: now },
+      },
+      select: {
+        slotStart: true,
+        total: true,
+        status: true,
+        paymentStatus: true,
+      },
+    }),
+    prisma.queueToken.findMany({
+      where: {
+        salonId,
+        status: TokenStatus.done,
+        finishedAt: { gte: monthStart, lt: now },
+      },
+      select: { finishedAt: true, services: true },
+    }),
+  ]);
+  const summarize = (from: Date) => {
+    const windowBookings = bookings.filter(
+      (booking) =>
+        booking.slotStart >= from &&
+        booking.status === BookingStatus.confirmed,
+    );
+    const windowWalkIns = walkIns.filter(
+      (token) => token.finishedAt && token.finishedAt >= from,
+    );
+    return {
+      confirmed_appointments: windowBookings.length,
+      confirmed_booking_value: windowBookings.reduce(
+        (sum, booking) => sum + booking.total,
+        0,
+      ),
+      paid_online: windowBookings
+        .filter((booking) => booking.paymentStatus === PaymentStatus.paid)
+        .reduce((sum, booking) => sum + booking.total, 0),
+      completed_walk_ins: windowWalkIns.length,
+      completed_walk_in_service_value: windowWalkIns.reduce(
+        (sum, token) => sum + serviceValue(token.services),
+        0,
+      ),
+    };
+  };
+  res.json({
+    currency: 'INR',
+    today: summarize(todayStart),
+    last_7_days: summarize(weekStart),
+    last_30_days: summarize(monthStart),
+  });
+});
+
+salonsRouter.get('/:id/subscription', requireAuth, async (req, res) => {
+  const salonId = idParam(req.params.id);
+  const salon = await prisma.salon.findUnique({
+    where: { id: salonId },
+    select: { id: true, ownerId: true },
+  });
+  if (!salon) throw notFound('This salon no longer exists.');
+  const user = currentUser(req);
+  if (!canManageSalon(user, salon) && !(await canRunSalon(user, salon))) {
+    throw forbidden();
+  }
+  const subscription = await prisma.salonSubscription.findUnique({
+    where: { salonId },
+  });
+  if (!subscription) throw notFound('Subscription not found.');
+  const expired =
+    (subscription.status === SubscriptionStatus.trial &&
+      subscription.trialEndsAt <= new Date()) ||
+    (subscription.status === SubscriptionStatus.active &&
+      (!subscription.currentPeriodEnd ||
+        subscription.currentPeriodEnd <= new Date()));
+  res.json({
+    salon_id: salonId,
+    plan_name: subscription.planName,
+    monthly_price: subscription.monthlyPrice,
+    status: expired ? SubscriptionStatus.expired : subscription.status,
+    trial_ends_at: subscription.trialEndsAt.toISOString(),
+    current_period_end:
+      subscription.currentPeriodEnd?.toISOString() ?? null,
+    access: await hasSalonAccess(salonId),
+  });
+});
+
+function serviceValue(services: Prisma.JsonValue): number {
+  if (!Array.isArray(services)) return 0;
+  return services.reduce<number>((total, service) => {
+    if (
+      typeof service === 'object' &&
+      service !== null &&
+      'price' in service &&
+      typeof service.price === 'number'
+    ) {
+      return total + service.price;
+    }
+    return total;
+  }, 0);
+}
+
 const availabilityQuery = z.object({
   date: z.iso.date(),
   minutes: z.coerce.number().int().min(5).max(600).default(SLOT_MINUTES),
@@ -183,6 +326,11 @@ salonsRouter.post('/', requireAuth, requireRole(Role.owner, Role.admin), async (
         create: Array.from({ length: Math.min(body.staff, MAX_CHAIRS) }, (_, i) => ({
           name: `Chair ${i + 1}`,
         })),
+      },
+      subscription: {
+        create: {
+          trialEndsAt: new Date(Date.now() + 14 * 86_400_000),
+        },
       },
     },
     include: salonDetails,

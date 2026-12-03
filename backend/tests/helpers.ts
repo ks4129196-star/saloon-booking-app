@@ -79,6 +79,9 @@ export async function createSalon(owner: TestUser | null = null, chairs = 2) {
         ],
       },
       chairs: { create: Array.from({ length: chairs }, (_, i) => ({ name: `Chair ${i + 1}` })) },
+      subscription: {
+        create: { trialEndsAt: new Date(Date.now() + 14 * 86_400_000) },
+      },
     },
     include: { services: { orderBy: { id: 'asc' } }, chairs: { orderBy: { id: 'asc' } } },
   });

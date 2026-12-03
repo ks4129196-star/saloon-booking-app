@@ -31,8 +31,9 @@ Node.js server in [`backend/`](backend/).
    flutter run --dart-define=API_URL=https://api.yourdomain.com
    ```
 
-   On the Android emulator, your computer is `10.0.2.2`:
-   `--dart-define=API_URL=http://10.0.2.2:4000`.
+   The Android emulator uses `10.0.2.2` automatically. On a physical phone,
+   set `API_URL` to your computer's LAN address (for example,
+   `http://192.168.1.20:4000`) and keep both devices on the same network.
 
 Run the app's tests with `flutter test`, and the server's with `npm test` in
 `backend/`.

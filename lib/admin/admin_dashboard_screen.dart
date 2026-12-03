@@ -5,7 +5,9 @@ import '../data/salon_repository.dart';
 import '../models/admin_stats.dart';
 import '../models/profile.dart';
 import '../owner/manage_salons_screen.dart';
+import '../reports/reports_screen.dart';
 import 'all_bookings_screen.dart';
+import 'subscriptions_screen.dart';
 import 'users_screen.dart';
 
 /// Admin-only home for running the whole app: headline numbers and shortcuts
@@ -112,6 +114,19 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
                 subtitle: 'Every appointment across every salon',
                 onTap: () => _open(AllBookingsScreen(profile: widget.profile)),
               ),
+              _ActionTile(
+                icon: Icons.card_membership_rounded,
+                title: 'Subscriptions',
+                subtitle:
+                    'Manage trials and manually approved ₹499/month access',
+                onTap: () => _open(const SubscriptionsScreen()),
+              ),
+              _ActionTile(
+                icon: Icons.support_agent_rounded,
+                title: 'Complaints & reports',
+                subtitle: 'Review customer concerns and update their status',
+                onTap: () => _open(const AdminReportsScreen()),
+              ),
             ],
           ),
         ),
@@ -133,8 +148,8 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
           label: 'Users',
           value: '${s.users}',
           detail:
-              '${s.customers} customers · ${s.shopkeepers} shopkeepers · '
-              '${s.admins} admins',
+              '${s.customers} customers · ${s.shopkeepers} owners · '
+              '${s.staff} staff · ${s.admins} admins',
           icon: Icons.people_alt_rounded,
         ),
         _StatCard(
@@ -174,6 +189,19 @@ class _AdminDashboardScreenState extends State<AdminDashboardScreen> {
               : 'Refund from the Razorpay dashboard',
           icon: Icons.undo_rounded,
           warn: s.refundsDue > 0,
+        ),
+        _StatCard(
+          label: 'Subscriptions',
+          value: '${s.activeSubscriptions}',
+          detail: '${s.trialSubscriptions} active free trials',
+          icon: Icons.card_membership_rounded,
+        ),
+        _StatCard(
+          label: 'Reports',
+          value: '${s.openReports}',
+          detail: s.openReports == 0 ? 'All caught up' : 'Need review',
+          icon: Icons.support_agent_rounded,
+          warn: s.openReports > 0,
         ),
       ],
     ),

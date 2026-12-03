@@ -9,6 +9,7 @@ import '../core/realtime.dart';
 import '../core/theme.dart';
 import '../core/ui.dart';
 import '../data/salon_repository.dart';
+import '../models/business.dart';
 import '../models/profile.dart';
 import '../models/salon.dart';
 import '../queue/queue_widgets.dart';
@@ -37,6 +38,7 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
   late Salon _salon = widget.salon;
   late DateTime _day = _today;
   List<Booking>? _bookings;
+  SalonAnalytics? _analytics;
   QueueView? _queue; // today's walk-in tokens, with names
   final _busyTokens = <String>{}; // actions in flight
   String? _error;
@@ -111,13 +113,15 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
           to: DateTime(day.year, day.month, day.day + 1),
         ),
         _repository.fetchSalon(_salon.id),
+        _repository.fetchSalonAnalytics(_salon.id),
         if (day == _today) _repository.fetchManagedQueue(_salon.id),
       ]);
       if (!mounted || request != _request) return;
       setState(() {
         _bookings = results[0] as List<Booking>;
         _salon = results[1] as Salon;
-        _queue = results.length > 2 ? results[2] as QueueView : null;
+        _analytics = results[2] as SalonAnalytics;
+        _queue = results.length > 3 ? results[3] as QueueView : null;
         _error = null;
       });
     } on RepositoryException catch (error) {
@@ -340,6 +344,21 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
                 isToday: _isToday,
               ),
               const SizedBox(height: AppSpacing.m),
+              if (widget.profile.isOwner || widget.profile.isAdmin) ...[
+                if (_analytics == null)
+                  const Card(
+                    child: Padding(
+                      padding: EdgeInsets.all(AppSpacing.m),
+                      child: Text(
+                        'Revenue analytics are loading.',
+                        style: AppText.muted,
+                      ),
+                    ),
+                  )
+                else
+                  _RevenuePanel(analytics: _analytics!),
+                const SizedBox(height: AppSpacing.m),
+              ],
               if (_isToday && _queue != null) ...[
                 _QueuePanel(
                   queue: _queue!,
@@ -347,6 +366,18 @@ class _StaffDashboardScreenState extends State<StaffDashboardScreen> {
                   busy: _busyTokens,
                   onAdd: _addWalkIn,
                   onAction: _tokenAction,
+                ),
+                const SizedBox(height: AppSpacing.m),
+                _ServiceHistory(
+                  tokens:
+                      _queue!.queue
+                          .where((token) => token.status == TokenStatus.done)
+                          .toList()
+                        ..sort(
+                          (a, b) => (b.finishedAt ?? DateTime(1970)).compareTo(
+                            a.finishedAt ?? DateTime(1970),
+                          ),
+                        ),
                 ),
                 const SizedBox(height: AppSpacing.m),
               ],
@@ -532,6 +563,208 @@ class _Totals extends StatelessWidget {
       },
     );
   }
+}
+
+class _RevenuePanel extends StatefulWidget {
+  const _RevenuePanel({required this.analytics});
+
+  final SalonAnalytics analytics;
+
+  @override
+  State<_RevenuePanel> createState() => _RevenuePanelState();
+}
+
+class _RevenuePanelState extends State<_RevenuePanel> {
+  int _period = 2;
+
+  @override
+  Widget build(BuildContext context) {
+    final data = switch (_period) {
+      0 => widget.analytics.today,
+      1 => widget.analytics.last7Days,
+      _ => widget.analytics.last30Days,
+    };
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(AppSpacing.m),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text('Revenue analytics', style: AppText.display(18)),
+                ),
+                DropdownButton<int>(
+                  value: _period,
+                  underline: const SizedBox.shrink(),
+                  items: const [
+                    DropdownMenuItem(value: 0, child: Text('Today')),
+                    DropdownMenuItem(value: 1, child: Text('7 days')),
+                    DropdownMenuItem(value: 2, child: Text('30 days')),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) setState(() => _period = value);
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.s),
+            LayoutBuilder(
+              builder: (context, constraints) {
+                final width = (constraints.maxWidth - AppSpacing.s) / 2;
+                return Wrap(
+                  spacing: AppSpacing.s,
+                  runSpacing: AppSpacing.s,
+                  children: [
+                    _RevenueMetric(
+                      width: width,
+                      label: 'Confirmed booking value',
+                      value: '₹${data.bookingValue}',
+                      detail: '${data.confirmedAppointments} appointments',
+                      icon: Icons.event_available_rounded,
+                    ),
+                    _RevenueMetric(
+                      width: width,
+                      label: 'Paid online',
+                      value: '₹${data.paidOnline}',
+                      detail: 'Razorpay-confirmed payments',
+                      icon: Icons.payments_rounded,
+                    ),
+                    _RevenueMetric(
+                      width: width,
+                      label: 'Completed walk-ins',
+                      value: '${data.completedWalkIns}',
+                      detail: 'Services worth ₹${data.walkInServiceValue}',
+                      icon: Icons.people_alt_rounded,
+                    ),
+                  ],
+                );
+              },
+            ),
+            const SizedBox(height: AppSpacing.s),
+            const Text(
+              'Pay-at-salon amounts are not recorded as collected revenue.',
+              style: TextStyle(color: AppColors.textSecondary, fontSize: 11),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _RevenueMetric extends StatelessWidget {
+  const _RevenueMetric({
+    required this.width,
+    required this.label,
+    required this.value,
+    required this.detail,
+    required this.icon,
+  });
+
+  final double width;
+  final String label;
+  final String value;
+  final String detail;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: width,
+    child: Container(
+      padding: const EdgeInsets.all(AppSpacing.s + 2),
+      decoration: BoxDecoration(
+        color: AppColors.bg,
+        borderRadius: BorderRadius.circular(AppRadius.button),
+        border: Border.all(color: AppColors.divider),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 17, color: AppColors.gold),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppText.display(18),
+          ),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+          ),
+          Text(
+            detail,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: 10,
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class _ServiceHistory extends StatelessWidget {
+  const _ServiceHistory({required this.tokens});
+
+  final List<QueueToken> tokens;
+
+  @override
+  Widget build(BuildContext context) => Card(
+    child: Padding(
+      padding: const EdgeInsets.all(AppSpacing.m),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Today’s completed services', style: AppText.display(17)),
+          const SizedBox(height: AppSpacing.s),
+          if (tokens.isEmpty)
+            const Text(
+              'Completed queue services will appear here.',
+              style: AppText.muted,
+            )
+          else
+            for (final token in tokens.take(8))
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                dense: true,
+                leading: const CircleAvatar(
+                  backgroundColor: AppColors.blush,
+                  child: Icon(
+                    Icons.check_rounded,
+                    color: AppColors.success,
+                    size: 18,
+                  ),
+                ),
+                title: Text(
+                  '${token.callName} · ${token.label}',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  token.services.isEmpty
+                      ? '${token.minutes} min service'
+                      : token.services
+                            .map((service) => service.name)
+                            .join(', '),
+                ),
+                trailing: token.finishedAt == null
+                    ? null
+                    : Text(
+                        fmtDateTime(token.finishedAt!),
+                        style: AppText.muted,
+                      ),
+              ),
+        ],
+      ),
+    ),
+  );
 }
 
 // --------------------------------- Chairs ------------------------------------
@@ -818,6 +1051,7 @@ class _AppointmentRow extends StatelessWidget {
   final Booking booking;
   final DateTime now;
   final bool highlight;
+
   /// Null for staff: only the owner or an admin cancels appointments.
   final VoidCallback? onCancel;
 
@@ -950,17 +1184,17 @@ class _AppointmentRow extends StatelessWidget {
               if (onCancel != null)
                 const PopupMenuItem(
                   value: 'cancel',
-                child: ListTile(
-                  leading: Icon(
-                    Icons.event_busy_rounded,
-                    color: AppColors.error,
-                  ),
-                  title: Text(
-                    'Cancel appointment',
-                    style: TextStyle(color: AppColors.error),
+                  child: ListTile(
+                    leading: Icon(
+                      Icons.event_busy_rounded,
+                      color: AppColors.error,
+                    ),
+                    title: Text(
+                      'Cancel appointment',
+                      style: TextStyle(color: AppColors.error),
+                    ),
                   ),
                 ),
-              ),
             ],
           ),
         ],
