@@ -9,11 +9,12 @@ import {
   requireAuth,
   requireRole,
 } from '../auth/rbac.js';
+import { getMailer } from '../auth/mailer.js';
 import { prisma } from '../db.js';
 import { ChairStatus, OfferKind, Role, SalonCategory } from '../generated/prisma/enums.js';
 import { activeBookingWhere, availableSlots, bookingsOutsideHours } from '../bookings/service.js';
 import { loadLive, loadLiveOne, type SalonWithDetails } from '../queue/live.js';
-import { badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
+import { ApiError, badRequest, conflict, forbidden, notFound } from '../lib/errors.js';
 import { chairJson, offerJson, serviceJson, salonJson, staffMemberJson } from '../lib/serialize.js';
 import { AMENITIES, quote } from './catalog.js';
 import { isValidTimeZone, SLOT_MINUTES } from '../lib/time.js';
@@ -486,8 +487,7 @@ chairsRouter.delete('/:id', async (req, res) => {
 });
 
 // --------------------------------- Staff -------------------------------------
-// Owners (and admins) add the people who work at their salon. A staff member
-// must already have an account; adding them gives them the staff role.
+// Owners (and admins) add existing accounts or invite new staff by email.
 
 const staffBody = z.object({ email: z.email().trim().toLowerCase() });
 
@@ -501,26 +501,76 @@ salonsRouter.get('/:id/staff', requireAuth, async (req, res) => {
   res.json(staff.map(staffMemberJson));
 });
 
+salonsRouter.get('/:id/staff/invitations', requireAuth, async (req, res) => {
+  const salon = await loadManagedSalon(req, idParam(req.params.id));
+  const invitations = await prisma.staffInvitation.findMany({
+    where: { salonId: salon.id },
+    orderBy: { createdAt: 'asc' },
+  });
+  res.json(invitations.map(({ id, email, createdAt }) => ({
+    id,
+    email,
+    created_at: createdAt.toISOString(),
+  })));
+});
+
 salonsRouter.post('/:id/staff', requireAuth, async (req, res) => {
   const salon = await loadManagedSalon(req, idParam(req.params.id));
   const body = staffBody.parse(req.body);
   const user = await prisma.user.findUnique({ where: { email: body.email } });
-  if (!user || !user.emailVerified) {
-    throw notFound('No account uses that email. Ask them to sign up in the app first.');
-  }
-  if (user.role !== Role.customer && user.role !== Role.staff) {
+  if (user && user.role !== Role.customer && user.role !== Role.staff) {
     throw badRequest(`That account is ${user.role === Role.admin ? 'an admin' : 'a salon owner'}, so it cannot be added as staff.`);
   }
-  const existing = await prisma.salonStaff.findUnique({
-    where: { salonId_userId: { salonId: salon.id, userId: user.id } },
+  if (user?.emailVerified) {
+    const existing = await prisma.salonStaff.findUnique({
+      where: { salonId_userId: { salonId: salon.id, userId: user.id } },
+    });
+    if (existing) throw conflict('They already work at this salon.');
+    const [member] = await prisma.$transaction([
+      prisma.salonStaff.create({ data: { salonId: salon.id, userId: user.id }, include: { user: true } }),
+      prisma.user.update({ where: { id: user.id }, data: { role: Role.staff } }),
+    ]);
+    member.user.role = Role.staff;
+    res.status(201).json(staffMemberJson(member));
+    return;
+  }
+
+  const existingInvitation = await prisma.staffInvitation.findUnique({
+    where: { salonId_email: { salonId: salon.id, email: body.email } },
   });
-  if (existing) throw conflict('They already work at this salon.');
-  const [member] = await prisma.$transaction([
-    prisma.salonStaff.create({ data: { salonId: salon.id, userId: user.id }, include: { user: true } }),
-    prisma.user.update({ where: { id: user.id }, data: { role: Role.staff } }),
-  ]);
-  member.user.role = Role.staff;
-  res.status(201).json(staffMemberJson(member));
+  if (existingInvitation) throw conflict('An invitation has already been sent to this email.');
+
+  const { count } = await prisma.staffInvitation.createMany({
+    data: [{ salonId: salon.id, email: body.email }],
+    skipDuplicates: true,
+  });
+  if (count === 0) throw conflict('An invitation has already been sent to this email.');
+  const invitation = await prisma.staffInvitation.findUniqueOrThrow({
+    where: { salonId_email: { salonId: salon.id, email: body.email } },
+  });
+  try {
+    await getMailer().sendStaffInvitation(body.email, salon.name);
+  } catch (error) {
+    console.error('Sending the staff invitation failed:', error);
+    await prisma.staffInvitation.delete({ where: { id: invitation.id } });
+    throw new ApiError(
+      502,
+      'We could not send the invitation email right now. Please try again in a few minutes.',
+      'email_failed',
+    );
+  }
+  res.status(202).json({ invited: true, email: body.email });
+});
+
+salonsRouter.delete('/:id/staff/invitations/:invitationId', requireAuth, async (req, res) => {
+  const salon = await loadManagedSalon(req, idParam(req.params.id));
+  const invitationId = z.uuid().safeParse(req.params.invitationId);
+  if (!invitationId.success) throw notFound('Staff invitation not found.');
+  const removed = await prisma.staffInvitation.deleteMany({
+    where: { id: invitationId.data, salonId: salon.id },
+  });
+  if (removed.count === 0) throw notFound('Staff invitation not found.');
+  res.status(204).end();
 });
 
 salonsRouter.delete('/:id/staff/:userId', requireAuth, async (req, res) => {

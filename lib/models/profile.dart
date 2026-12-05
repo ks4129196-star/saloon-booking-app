@@ -90,3 +90,22 @@ class StaffMember {
     addedAt: DateTime.parse(json['added_at'] as String).toLocal(),
   );
 }
+
+class StaffInvitation {
+  const StaffInvitation({
+    required this.id,
+    required this.email,
+    required this.createdAt,
+  });
+
+  final String id;
+  final String email;
+  final DateTime createdAt;
+
+  factory StaffInvitation.fromJson(Map<String, dynamic> json) =>
+      StaffInvitation(
+        id: json['id'] as String,
+        email: json['email'] as String,
+        createdAt: DateTime.parse(json['created_at'] as String).toLocal(),
+      );
+}

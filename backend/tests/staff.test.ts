@@ -6,7 +6,16 @@ import { describe, expect, it } from 'vitest';
 
 import { prisma } from '../src/db.js';
 import { Role } from '../src/generated/prisma/enums.js';
-import { app, auth, createSalon, signUp, type TestUser } from './helpers.js';
+import {
+  app,
+  auth,
+  createSalon,
+  sentCodes,
+  sentInvitations,
+  setMailShouldFail,
+  signUp,
+  type TestUser,
+} from './helpers.js';
 
 function addStaff(owner: TestUser, salonId: number, email: string) {
   return request(app).post(`/salons/${salonId}/staff`).set(auth(owner)).send({ email });
@@ -30,6 +39,84 @@ describe('staff', () => {
     const list = await request(app).get(`/salons/${salon.id}/staff`).set(auth(owner)).expect(200);
     expect(list.body.map((m: { email: string }) => m.email)).toEqual(['stylist@example.com']);
     await addStaff(owner, salon.id, 'stylist@example.com').expect(409);
+  });
+
+  it('invites an unregistered stylist and adds them after email verification', async () => {
+    const owner = await signUp('owner@example.com', Role.owner);
+    const salon = await createSalon(owner);
+    const invite = await addStaff(owner, salon.id, 'new-stylist@example.com').expect(202);
+    expect(invite.body).toEqual({ invited: true, email: 'new-stylist@example.com' });
+    expect(sentInvitations.get('new-stylist@example.com')).toBe('Test Salon');
+    await addStaff(owner, salon.id, 'new-stylist@example.com').expect(409);
+
+    const pending = await request(app)
+      .get(`/salons/${salon.id}/staff/invitations`)
+      .set(auth(owner))
+      .expect(200);
+    expect(pending.body.map((item: { email: string }) => item.email)).toEqual([
+      'new-stylist@example.com',
+    ]);
+
+    await request(app)
+      .post('/auth/register')
+      .send({ email: 'new-stylist@example.com', password: 'correct-horse-1' })
+      .expect(202);
+    const verified = await request(app)
+      .post('/auth/register/verify')
+      .send({
+        email: 'new-stylist@example.com',
+        code: sentCodes.get('new-stylist@example.com'),
+      })
+      .expect(200);
+    expect(verified.body.user.role).toBe('staff');
+
+    const members = await request(app)
+      .get(`/salons/${salon.id}/staff`)
+      .set(auth(owner))
+      .expect(200);
+    expect(members.body.map((member: { email: string }) => member.email)).toEqual([
+      'new-stylist@example.com',
+    ]);
+    const noLongerPending = await request(app)
+      .get(`/salons/${salon.id}/staff/invitations`)
+      .set(auth(owner))
+      .expect(200);
+    expect(noLongerPending.body).toEqual([]);
+  });
+
+  it('does not keep a pending invitation if its email cannot be sent', async () => {
+    const owner = await signUp('owner@example.com', Role.owner);
+    const salon = await createSalon(owner);
+    setMailShouldFail(true);
+    const response = await addStaff(owner, salon.id, 'new-stylist@example.com').expect(502);
+    expect(response.body.error).toMatch(/could not send the invitation email/i);
+
+    setMailShouldFail(false);
+    const pending = await request(app)
+      .get(`/salons/${salon.id}/staff/invitations`)
+      .set(auth(owner))
+      .expect(200);
+    expect(pending.body).toEqual([]);
+  });
+
+  it('lets the owner cancel a pending invitation', async () => {
+    const owner = await signUp('owner@example.com', Role.owner);
+    const salon = await createSalon(owner);
+    await addStaff(owner, salon.id, 'new-stylist@example.com').expect(202);
+    const pending = await request(app)
+      .get(`/salons/${salon.id}/staff/invitations`)
+      .set(auth(owner))
+      .expect(200);
+
+    await request(app)
+      .delete(`/salons/${salon.id}/staff/invitations/${pending.body[0].id}`)
+      .set(auth(owner))
+      .expect(204);
+    const afterRemoval = await request(app)
+      .get(`/salons/${salon.id}/staff/invitations`)
+      .set(auth(owner))
+      .expect(200);
+    expect(afterRemoval.body).toEqual([]);
   });
 
   it('staff see only the salons they work at', async () => {
@@ -111,7 +198,7 @@ describe('staff', () => {
     await signUp('owner2@example.com', Role.owner);
     const outsider = await signUp('outsider@example.com', Role.owner);
     await addStaff(owner, salon.id, 'owner2@example.com').expect(400);
-    await addStaff(owner, salon.id, 'nobody@example.com').expect(404);
+    await addStaff(owner, salon.id, 'nobody@example.com').expect(202);
     await signUp('friend@example.com');
     await addStaff(outsider, salon.id, 'friend@example.com').expect(403);
   });

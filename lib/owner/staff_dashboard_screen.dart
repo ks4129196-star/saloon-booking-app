@@ -564,11 +564,16 @@ class _ChairPanel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final color = chairStatusColor(chair.status);
-    Booking? current, next;
+    Booking? current, next, due;
     if (isToday) {
       for (final b in bookings) {
         if (!b.slotStart.isAfter(now) && b.end.isAfter(now)) current ??= b;
         if (b.slotStart.isAfter(now)) next ??= b;
+        if (!b.end.isAfter(now) &&
+            chair.status == ChairStatus.busy &&
+            chair.statusSince.isBefore(b.end)) {
+          due = b;
+        }
       }
     }
 
@@ -577,6 +582,7 @@ class _ChairPanel extends StatelessWidget {
     final walkIn = serving;
     if (walkIn != null) {
       final end = walkIn.expectedEnd;
+      final timeEnded = end != null && !end.isAfter(now);
       quickAction = Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -589,14 +595,48 @@ class _ChairPanel extends StatelessWidget {
               fontWeight: FontWeight.w700,
             ),
           ),
+          if (timeEnded) ...[
+            const SizedBox(height: AppSpacing.xs),
+            const Text(
+              'Service time ended. Confirm with staff before freeing the chair.',
+              style: TextStyle(
+                color: AppColors.warning,
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
           const SizedBox(height: AppSpacing.xs),
           _QuickAction(
             icon: Icons.check_rounded,
-            label: 'Finish ${walkIn.label} – chair free',
+            label: timeEnded
+                ? 'Confirm ${walkIn.label} complete – chair free'
+                : 'Finish ${walkIn.label} – chair free',
             color: AppColors.success,
             onPressed: onFinishToken == null
                 ? null
                 : () => onFinishToken!(walkIn),
+          ),
+        ],
+      );
+    } else if (due != null) {
+      quickAction = Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Service time ended for ${due.customerLabel}. Confirm completion before freeing the chair.',
+            style: const TextStyle(
+              color: AppColors.warning,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          _QuickAction(
+            icon: Icons.check_rounded,
+            label: 'Confirm appointment complete – chair free',
+            color: AppColors.success,
+            onPressed: saving ? null : () => onStatus(ChairStatus.free),
           ),
         ],
       );

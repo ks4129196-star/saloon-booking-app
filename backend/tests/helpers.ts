@@ -10,6 +10,7 @@ export const app = createApp();
 
 /** The last code emailed to each address. */
 export const sentCodes = new Map<string, string>();
+export const sentInvitations = new Map<string, string>();
 export let mailShouldFail = false;
 export const setMailShouldFail = (value: boolean) => {
   mailShouldFail = value;
@@ -20,10 +21,15 @@ setMailer({
     if (mailShouldFail) throw new Error('SMTP 535 Authentication failed');
     sentCodes.set(to, code);
   },
+  async sendStaffInvitation(to, salonName) {
+    if (mailShouldFail) throw new Error('SMTP 535 Authentication failed');
+    sentInvitations.set(to, salonName);
+  },
 });
 
 beforeEach(async () => {
   sentCodes.clear();
+  sentInvitations.clear();
   mailShouldFail = false;
   await prisma.$executeRawUnsafe(
     'TRUNCATE "booking_confirmation_notifications", "salon_staff", "queue_tokens", "booking_slots", "bookings", "chairs", "services", "salons", "email_codes", "refresh_tokens", "users" RESTART IDENTITY CASCADE',

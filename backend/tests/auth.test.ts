@@ -1,7 +1,9 @@
 import request from 'supertest';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { prisma } from '../src/db.js';
+import { Prisma } from '../src/generated/prisma/client.js';
+import { Role } from '../src/generated/prisma/enums.js';
 import { app, auth, sentCodes, setMailShouldFail, signUp } from './helpers.js';
 
 const email = 'asha@example.com';
@@ -131,6 +133,48 @@ describe('log in', () => {
       .send({ email, code: sentCodes.get(email) })
       .expect(200);
     expect(res.body.user.email).toBe(email);
+  });
+
+  it('lets customers and staff complete OTP verification when the invitation table is missing', async () => {
+    const transaction = vi.spyOn(prisma, '$transaction');
+    const missingInvitationTable = () =>
+      new Prisma.PrismaClientKnownRequestError('Table does not exist', {
+        code: 'P2021',
+        clientVersion: '7.10.0',
+        meta: { modelName: 'StaffInvitation' },
+      });
+
+    try {
+      await request(app).post('/auth/register').send({ email, password }).expect(202);
+      transaction.mockRejectedValueOnce(missingInvitationTable());
+      const registration = await request(app)
+        .post('/auth/register/verify')
+        .send({ email, code: sentCodes.get(email) })
+        .expect(200);
+      expect(registration.body.access_token).toBeTruthy();
+
+      await request(app).post('/auth/login/code').send({ email }).expect(202);
+      transaction.mockRejectedValueOnce(missingInvitationTable());
+      const customerLogin = await request(app)
+        .post('/auth/login/code/verify')
+        .send({ email, code: sentCodes.get(email) })
+        .expect(200);
+      expect(customerLogin.body.user.role).toBe(Role.customer);
+
+      const staffEmail = 'otp-staff@example.com';
+      await signUp(staffEmail);
+      await prisma.user.update({ where: { email: staffEmail }, data: { role: Role.staff } });
+      await request(app).post('/auth/login/code').send({ email: staffEmail }).expect(202);
+      transaction.mockRejectedValueOnce(missingInvitationTable());
+      const staffLogin = await request(app)
+        .post('/auth/login/code/verify')
+        .send({ email: staffEmail, code: sentCodes.get(staffEmail) })
+        .expect(200);
+      expect(staffLogin.body.user.role).toBe(Role.staff);
+      expect(staffLogin.body.access_token).toBeTruthy();
+    } finally {
+      transaction.mockRestore();
+    }
   });
 
   it('a sign-up code cannot be used as a login code', async () => {

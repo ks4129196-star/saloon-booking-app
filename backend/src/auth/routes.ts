@@ -8,6 +8,7 @@ import { prisma } from '../db.js';
 import { CodePurpose, Role } from '../generated/prisma/enums.js';
 import { ApiError, conflict, forbidden, notFound } from '../lib/errors.js';
 import { profileJson } from '../lib/serialize.js';
+import { acceptPendingStaffInvitations } from '../salons/staff-invitations.js';
 import { consumeCode, sendCode } from './codes.js';
 import { currentUser, requireAuth } from './rbac.js';
 import { issueTokens, revokeRefreshToken, rotateRefreshToken } from './tokens.js';
@@ -132,7 +133,8 @@ authRouter.post('/register/verify', authLimiter, async (req, res) => {
     where: { id: user.id },
     data: { emailVerified: true },
   });
-  res.json({ user: profileJson(verified), ...(await issueTokens(user.id)) });
+  const signedIn = await acceptPendingStaffInvitations(verified.id, verified.email);
+  res.json({ user: profileJson(signedIn ?? verified), ...(await issueTokens(user.id)) });
 });
 
 /** Emails a login code. Never creates an account. */
@@ -155,7 +157,8 @@ authRouter.post('/login/code/verify', authLimiter, async (req, res) => {
   const signedIn = user.emailVerified
     ? user
     : await prisma.user.update({ where: { id: user.id }, data: { emailVerified: true } });
-  res.json({ user: profileJson(signedIn), ...(await issueTokens(user.id)) });
+  const verified = await acceptPendingStaffInvitations(signedIn.id, signedIn.email);
+  res.json({ user: profileJson(verified ?? signedIn), ...(await issueTokens(user.id)) });
 });
 
 authRouter.post('/login', authLimiter, async (req, res) => {

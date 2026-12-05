@@ -1801,6 +1801,7 @@ class _StaffTab extends StatefulWidget {
 class _StaffTabState extends State<_StaffTab> {
   final _repository = SalonRepository();
   List<StaffMember>? _staff;
+  List<StaffInvitation>? _invitations;
   String? _error;
   bool _adding = false;
 
@@ -1813,9 +1814,13 @@ class _StaffTabState extends State<_StaffTab> {
   Future<void> _load() async {
     try {
       final staff = await _repository.fetchStaff(widget.salon.id);
+      final invitations = await _repository.fetchStaffInvitations(
+        widget.salon.id,
+      );
       if (!mounted) return;
       setState(() {
         _staff = staff;
+        _invitations = invitations;
         _error = null;
       });
     } on RepositoryException catch (error) {
@@ -1831,18 +1836,28 @@ class _StaffTabState extends State<_StaffTab> {
     if (email == null || !mounted) return;
     setState(() => _adding = true);
     try {
-      final member = await _repository.addStaff(widget.salon.id, email);
+      final invited = await _repository.addStaff(widget.salon.id, email);
       if (!mounted) return;
       showAppMessage(
         context,
-        '${member.displayName} can now run the queue from the Staff '
-        'dashboard.',
+        invited
+            ? 'Invitation sent to $email. Staff access activates after they verify their account.'
+            : 'Staff member added. They can now use the Staff dashboard.',
       );
       await _load();
     } on RepositoryException catch (error) {
       if (mounted) showAppMessage(context, error.message);
     } finally {
       if (mounted) setState(() => _adding = false);
+    }
+  }
+
+  Future<void> _removeInvitation(StaffInvitation invitation) async {
+    try {
+      await _repository.removeStaffInvitation(widget.salon.id, invitation.id);
+      await _load();
+    } on RepositoryException catch (error) {
+      if (mounted) showAppMessage(context, error.message);
     }
   }
 
@@ -1879,6 +1894,7 @@ class _StaffTabState extends State<_StaffTab> {
   @override
   Widget build(BuildContext context) {
     final staff = _staff;
+    final invitations = _invitations ?? const <StaffInvitation>[];
     return Scaffold(
       backgroundColor: Colors.transparent,
       floatingActionButton: FloatingActionButton.extended(
@@ -1921,17 +1937,18 @@ class _StaffTabState extends State<_StaffTab> {
               const Center(
                 child: CircularProgressIndicator(color: AppColors.gold),
               )
-            else if (staff.isEmpty)
+            else if (staff.isEmpty && invitations.isEmpty)
               const Padding(
                 padding: EdgeInsets.only(top: AppSpacing.l),
                 child: Text(
-                  'No staff yet. Ask each stylist to sign up in the app as a '
-                  'customer, then add them here by email.',
+                  'No staff yet. Add a stylist by email and we will send them '
+                  'an invitation. Their staff access activates after they '
+                  'sign up as a customer or sign in and verify their email.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: AppColors.textSecondary),
                 ),
               )
-            else
+            else ...[
               for (final member in staff)
                 Card(
                   child: ListTile(
@@ -1959,6 +1976,34 @@ class _StaffTabState extends State<_StaffTab> {
                     ),
                   ),
                 ),
+              if (invitations.isNotEmpty) ...[
+                const Padding(
+                  padding: EdgeInsets.only(top: AppSpacing.m, bottom: 4),
+                  child: Text(
+                    'Pending invitations',
+                    style: TextStyle(
+                      color: AppColors.textSecondary,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                for (final invitation in invitations)
+                  Card(
+                    child: ListTile(
+                      leading: const CircleAvatar(
+                        child: Icon(Icons.mail_outline_rounded),
+                      ),
+                      title: Text(invitation.email),
+                      subtitle: const Text('Waiting for email verification'),
+                      trailing: IconButton(
+                        tooltip: 'Cancel invitation',
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => _removeInvitation(invitation),
+                      ),
+                    ),
+                  ),
+              ],
+            ],
           ],
         ),
       ),
@@ -2001,7 +2046,8 @@ class _AddStaffDialogState extends State<_AddStaffDialog> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          'The email they signed up with. They need an account first.',
+          'We will email them an invitation. They can sign up as a customer or '
+          'sign in with this email, then verify it to activate staff access.',
           style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
         ),
         const SizedBox(height: AppSpacing.m),

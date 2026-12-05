@@ -130,14 +130,15 @@ model Salon {
   images     String[]      @default([])
   createdAt  DateTime      @default(now()) @map("created_at") @db.Timestamptz
 
-  owner     User?        @relation(fields: [ownerId], references: [id], onDelete: SetNull)
-  services  Service[]
-  bookings  Booking[]
-  chairs    Chair[]
-  tokens    QueueToken[]
-  staffers  SalonStaff[]
-  favorites Favorite[]
-  offers    Offer[]
+  owner            User?             @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  services         Service[]
+  bookings         Booking[]
+  chairs           Chair[]
+  tokens           QueueToken[]
+  staffers         SalonStaff[]
+  staffInvitations StaffInvitation[]
+  favorites        Favorite[]
+  offers           Offer[]
 
   @@index([ownerId])
   @@index([category])
@@ -157,6 +158,21 @@ model SalonStaff {
   @@id([salonId, userId])
   @@index([userId])
   @@map("salon_staff")
+}
+
+/// An email invitation becomes a staff membership after the recipient verifies
+/// their account with the same email address.
+model StaffInvitation {
+  id        String   @id @default(uuid()) @db.Uuid
+  salonId   Int      @map("salon_id")
+  email     String
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz
+
+  salon Salon @relation(fields: [salonId], references: [id], onDelete: Cascade)
+
+  @@unique([salonId, email])
+  @@index([email])
+  @@map("staff_invitations")
 }
 
 enum ChairStatus {

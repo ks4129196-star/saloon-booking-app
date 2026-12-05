@@ -181,6 +181,8 @@ All routes except `/auth/*`, `/health` and the Razorpay webhook need
 | `GET /queue/mine` | signed in | Your active token |
 | `POST /queue/:id/{call,start,done,no_show,cancel}` | owner (own), admin; cancel also the token's customer | Serve the queue |
 | `POST /salons/:id/chairs` · `PATCH /chairs/:id` · `DELETE /chairs/:id` | owner (own), admin | Chairs and their live status |
+| `GET /salons/:id/staff` · `GET /salons/:id/staff/invitations` | owner (own), admin | Staff members and pending email invitations |
+| `POST /salons/:id/staff` · `DELETE /salons/:id/staff/:userId` · `DELETE /salons/:id/staff/invitations/:invitationId` | owner (own), admin | Add an existing user or invite by email; invitation activates after email verification |
 | `POST /salons/:id/services` · `PATCH /services/:id` · `DELETE /services/:id` | owner (own), admin | Manage services |
 | `GET /bookings/taken-slots` | signed in | Booked times only |
 | `POST /bookings` | signed in | Book (`payment_method`: `salon` or `online`) |

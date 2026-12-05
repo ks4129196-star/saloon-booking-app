@@ -246,15 +246,28 @@ class SalonRepository {
             .toList(),
   );
 
-  /// Adds the account with [email] as staff. It must already exist.
-  Future<StaffMember> addStaff(int salonId, String email) => _guard(
-    () async => StaffMember.fromJson(
-      await _map(_api.post('/salons/$salonId/staff', {'email': email})),
-    ),
+  /// Adds a verified account or sends an invitation to [email].
+  Future<bool> addStaff(int salonId, String email) => _guard(() async {
+    final response = await _map(
+      _api.post('/salons/$salonId/staff', {'email': email}),
+    );
+    return response['invited'] == true;
+  });
+
+  Future<List<StaffInvitation>> fetchStaffInvitations(int salonId) => _guard(
+    () async =>
+        (await _list(_api.get('/salons/$salonId/staff/invitations')))
+            .map(StaffInvitation.fromJson)
+            .toList(),
   );
 
   Future<void> removeStaff(int salonId, String userId) =>
       _guard(() => _api.delete('/salons/$salonId/staff/$userId'));
+
+  Future<void> removeStaffInvitation(int salonId, String invitationId) =>
+      _guard(
+        () => _api.delete('/salons/$salonId/staff/invitations/$invitationId'),
+      );
 
   // ------------------------------ Walk-in queue ------------------------------
 
